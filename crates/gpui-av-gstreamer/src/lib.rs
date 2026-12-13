@@ -16,6 +16,10 @@
 //! gpui_av::set_default_backend(Rc::new(GStreamerBackend::new()), cx);
 //! ```
 //!
+//! The experimental `planar` Cargo feature lets 64-bit Linux sessions
+//! negotiate progressive 8-bit I420 for small local AVC files and defer
+//! conversion until a display image is needed. The default remains BGRA.
+//!
 //! GStreamer runs on macOS and Windows too, so the crate builds there; it
 //! is only tried on Linux so far. In a browser this crate is empty.
 
@@ -25,6 +29,8 @@ mod errors;
 mod ffi;
 #[cfg(not(target_family = "wasm"))]
 mod pipeline;
+#[cfg(all(not(target_family = "wasm"), feature = "planar"))]
+mod planar;
 #[cfg(not(target_family = "wasm"))]
 mod session;
 #[cfg(not(target_family = "wasm"))]

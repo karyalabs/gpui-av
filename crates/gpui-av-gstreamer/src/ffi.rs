@@ -144,7 +144,7 @@ macro_rules! library {
             /// `library` must be the library these signatures describe.
             unsafe fn load(library: &Library) -> Result<Self, String> {
                 Ok(Self {
-                    $($function: unsafe {
+                    $($(#[$attribute])* $function: unsafe {
                         *library
                             .get::<$signature>(concat!(stringify!($function), "\0").as_bytes())
                             .map_err(|error| format!("{}: {error}", stringify!($function)))?
@@ -278,6 +278,8 @@ library!(Gst {
     gst_bin_get_by_name: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     gst_object_unref: unsafe extern "C" fn(*mut c_void),
     gst_object_ref_sink: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    #[cfg(feature = "planar")]
+    gst_mini_object_ref: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     gst_mini_object_unref: unsafe extern "C" fn(*mut c_void),
     gst_element_set_state: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     gst_element_get_bus: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
@@ -299,6 +301,8 @@ library!(Gst {
     gst_message_get_structure: unsafe extern "C" fn(*mut GstMessage) -> *const c_void,
     gst_tag_list_get_string: unsafe extern "C" fn(*const c_void, *const c_char, *mut *mut c_char) -> gboolean,
     gst_pad_get_current_caps: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    #[cfg(all(test, feature = "planar"))]
+    gst_caps_from_string: unsafe extern "C" fn(*const c_char) -> *mut c_void,
     gst_caps_get_structure: unsafe extern "C" fn(*const c_void, c_uint) -> *const c_void,
     gst_structure_get_name: unsafe extern "C" fn(*const c_void) -> *const c_char,
     gst_structure_get_int: unsafe extern "C" fn(*const c_void, *const c_char, *mut c_int) -> gboolean,
@@ -310,6 +314,8 @@ library!(Gst {
     gst_structure_to_string: unsafe extern "C" fn(*const c_void) -> *mut c_char,
     gst_sample_get_buffer: unsafe extern "C" fn(*mut c_void) -> *mut GstBuffer,
     gst_sample_get_caps: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    #[cfg(feature = "planar")]
+    gst_buffer_new_wrapped_full: unsafe extern "C" fn(c_uint, *mut c_void, usize, usize, usize, *mut c_void, Option<GDestroyNotify>) -> *mut GstBuffer,
     gst_buffer_map: unsafe extern "C" fn(*mut GstBuffer, *mut GstMapInfo, c_int) -> gboolean,
     gst_buffer_unmap: unsafe extern "C" fn(*mut GstBuffer, *mut GstMapInfo),
     gst_filename_to_uri: unsafe extern "C" fn(*const c_char, *mut *mut GError) -> *mut c_char,
@@ -323,6 +329,54 @@ pub struct GstVideoColorimetry {
     pub transfer: c_int,
     pub primaries: c_int,
 }
+
+// Public GStreamer 1.x ABI. Keep the reserved union and plane counts
+// in sync with video-info.h and video-frame.h, including on 32-bit.
+#[cfg(feature = "planar")]
+#[repr(C)]
+pub struct GstVideoInfo {
+    pub format: *const c_void,
+    pub interlace: c_int,
+    pub flags: c_uint,
+    pub width: c_int,
+    pub height: c_int,
+    pub size: usize,
+    pub views: c_int,
+    pub chroma_site: c_int,
+    pub colour: GstVideoColorimetry,
+    pub par_n: c_int,
+    pub par_d: c_int,
+    pub fps_n: c_int,
+    pub fps_d: c_int,
+    pub offsets: [usize; 4],
+    pub strides: [c_int; 4],
+    pub reserved: [*mut c_void; 4],
+}
+
+#[cfg(feature = "planar")]
+#[repr(C)]
+pub struct GstVideoFrame {
+    pub info: GstVideoInfo,
+    pub flags: c_uint,
+    pub buffer: *mut GstBuffer,
+    pub meta: *mut c_void,
+    pub id: c_int,
+    pub data: [*mut c_void; 4],
+    pub maps: [GstMapInfo; 4],
+    pub reserved: [*mut c_void; 4],
+}
+
+#[cfg(feature = "planar")]
+library!(Video {
+    gst_video_info_from_caps: unsafe extern "C" fn(*mut GstVideoInfo, *const c_void) -> gboolean,
+    gst_video_info_set_format: unsafe extern "C" fn(*mut GstVideoInfo, c_int, c_uint, c_uint) -> gboolean,
+    gst_video_format_from_string: unsafe extern "C" fn(*const c_char) -> c_int,
+    gst_video_converter_new: unsafe extern "C" fn(*const GstVideoInfo, *const GstVideoInfo, *mut c_void) -> *mut c_void,
+    gst_video_converter_free: unsafe extern "C" fn(*mut c_void),
+    gst_video_frame_map: unsafe extern "C" fn(*mut GstVideoFrame, *const GstVideoInfo, *mut GstBuffer, c_int) -> gboolean,
+    gst_video_frame_unmap: unsafe extern "C" fn(*mut GstVideoFrame),
+    gst_video_converter_frame: unsafe extern "C" fn(*mut c_void, *const GstVideoFrame, *mut GstVideoFrame),
+});
 
 library!(GstColour {
     gst_video_color_matrix_from_iso: unsafe extern "C" fn(c_uint) -> c_int,
@@ -366,6 +420,8 @@ pub struct Api {
     pub app: GstApp,
     /// Colorimetry from ISO code points (GStreamer 1.18 and later).
     pub colour: Option<GstColour>,
+    #[cfg(feature = "planar")]
+    pub video: Option<Video>,
     /// GStreamer's version, for logs and the experiment's notes.
     pub version: (u32, u32, u32),
     // Unloading GStreamer while its threads run would crash; the libraries
@@ -564,6 +620,9 @@ fn load() -> Result<Api, String> {
         gst,
         app,
         colour,
+        // SAFETY: libgstvideo from the same runtime. Keep BGRA if unavailable.
+        #[cfg(feature = "planar")]
+        video: unsafe { Video::load(&libraries[4]) }.ok(),
         #[cfg(target_os = "linux")]
         // SAFETY: the same libgstreamer used by Gst, optional since 1.14.
         bus_poll: unsafe { BusPoll::load(&libraries[2]) }.ok(),
