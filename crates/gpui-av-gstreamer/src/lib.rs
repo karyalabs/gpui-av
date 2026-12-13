@@ -29,6 +29,8 @@ mod pipeline;
 mod session;
 #[cfg(not(target_family = "wasm"))]
 mod soup;
+#[cfg(target_os = "linux")]
+mod x11;
 
 #[cfg(not(target_family = "wasm"))]
 pub use native::GStreamerBackend;

@@ -17,13 +17,32 @@ mod metrics;
 struct Embedded {
     player: Entity<VideoPlayer>,
     renders: u64,
+    overlay: bool,
 }
 
 impl Render for Embedded {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        video(&self.player).size_full()
+        video(&self.player)
+            .prefer_native_overlay(self.overlay)
+            .size_full()
     }
+}
+
+// A dedicated X server keeps display work visible in the CPU comparison.
+// The driver supplies its process ID and Linux clock tick frequency.
+fn server_cpu() -> Option<f64> {
+    let pid = std::env::var("GPUI_AV_XSERVER_PID")
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
+    let hz = std::env::var("GPUI_AV_CLK_TCK").ok()?.parse::<u64>().ok()?;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // Fields 14 and 15 follow the parenthesized command in field 2.
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+    let user = fields.next()?.parse::<u64>().ok()?;
+    let system = fields.next()?.parse::<u64>().ok()?;
+    Some((user + system) as f64 / hz as f64)
 }
 
 fn main() {
@@ -46,7 +65,12 @@ fn main() {
                     });
                     cx.new(|cx| {
                         cx.observe(&player, |_, _, cx| cx.notify()).detach();
-                        Embedded { player, renders: 0 }
+                        Embedded {
+                            player,
+                            renders: 0,
+                            overlay: std::env::args_os().nth(2).as_deref()
+                                == Some(std::ffi::OsStr::new("--overlay")),
+                        }
                     })
                 },
             )
@@ -67,6 +91,7 @@ fn main() {
             cx.background_executor().timer(Duration::from_secs(3)).await;
             let (renders, start, position, backend) = view.read_with(cx, snapshot);
             assert!(start.frames_presented > 0, "no picture after warmup");
+            let server_start = server_cpu();
             let cpu = metrics::cpu_time().expect("process CPU time");
             let wall = Instant::now();
             cx.background_executor()
@@ -74,6 +99,9 @@ fn main() {
                 .await;
             let elapsed = wall.elapsed().as_secs_f64();
             let cpu = metrics::cpu_time().unwrap() - cpu;
+            let server_percent = server_cpu()
+                .zip(server_start)
+                .map(|(end, start)| (end - start) * 100. / elapsed);
             let (end_renders, end, end_position, _) = view.read_with(cx, snapshot);
             let shown = end.frames_presented - start.frames_presented;
             assert!(shown > 0 && end_position > position, "playback stalled");
@@ -81,6 +109,8 @@ fn main() {
                 "{}",
                 json!({
                     "backend": backend,
+                    "server_percent":server_percent,
+                    "presenter": view.read_with(cx, |view, cx| view.player.read(cx).presenter()),
                     "seconds": elapsed,
                     "media_seconds": (end_position - position).as_secs_f64(),
                     "cpu_percent": cpu.as_secs_f64() * 100. / elapsed,

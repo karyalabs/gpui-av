@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 import statistics
 import subprocess
 from pathlib import Path
@@ -16,23 +17,37 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
+    parser.add_argument("--overlay", action="store_true", help="require native presentation on the second build")
+    parser.add_argument("--x-server-pid", type=int, help="measure a dedicated Linux X server too")
     args = parser.parse_args()
+    env = os.environ.copy()
+    if args.x_server_pid:
+        env["GPUI_AV_XSERVER_PID"] = str(args.x_server_pid)
+        env["GPUI_AV_CLK_TCK"] = str(os.sysconf("SC_CLK_TCK"))
     if hashlib.sha256(CLIP.read_bytes()).hexdigest() != SHA256:
         parser.error("Run scripts/fetch-real-clips.sh --sample to verify the clip")
     results = {"before": [], "after": []}
     # Alternate the starting build each pair to balance warm caches and load.
     for name in ["before", "after", "after", "before"] * 2:
         binary = getattr(args, name).resolve()
-        raw = subprocess.check_output([binary, CLIP], timeout=45)
+        native = args.overlay and name == "after"
+        command = [binary, CLIP] + (["--overlay"] if native else [])
+        raw = subprocess.check_output(command, env=env, timeout=45)
         run = json.loads(raw)
         if run["backend"] != "gstreamer" or abs(run["media_seconds"] - 10) > 0.5:
             raise RuntimeError(f"unexpected playback: {run}")
+        if args.overlay and run.get("presenter") != ("overlay" if native else "image"):
+            raise RuntimeError(f"unexpected presenter: {run}")
+        if args.x_server_pid:
+            if run.get("server_percent") is None:
+                raise RuntimeError("missing X server CPU time")
+            run["combined_percent"] = run["cpu_percent"] + run["server_percent"]
         results[name].append(run)
         print(json.dumps({"build": name, **run}), flush=True)
     for name, rows in results.items():
         medians = {
             field: statistics.median(row[field] for row in rows)
-            for field in rows[0] if field != "backend"
+            for field, value in rows[0].items() if isinstance(value, (float, int))
         }
         print(json.dumps({"median": name, **medians}))
 

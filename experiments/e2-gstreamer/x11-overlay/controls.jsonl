@@ -1,0 +1,4 @@
+{"presenter": "image", "seconds": 10.001424819000022, "cpu_percent": 111.88405854675833, "server_percent": 2.7996011075149556, "combined_percent": 114.68365965427328}
+{"presenter": "overlay", "seconds": 10.006642312000167, "cpu_percent": 26.482409557320405, "server_percent": 5.59628277437713, "combined_percent": 32.07869233169754}
+{"presenter": "overlay", "seconds": 10.00102079699991, "cpu_percent": 26.897254336346762, "server_percent": 7.199265101178304, "combined_percent": 34.09651943752507}
+{"presenter": "image", "seconds": 10.000747706999846, "cpu_percent": 111.19168611979636, "server_percent": 3.9997009395610235, "combined_percent": 115.1913870593574}

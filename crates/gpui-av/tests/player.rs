@@ -23,6 +23,8 @@ struct Log {
     /// The session shows its frames outside the window, as an overlay does.
     presents_itself: bool,
     paints: usize,
+    overlay: bool,
+    native_frames: usize,
 }
 
 /// What the scripted session hands out from `mount`.
@@ -110,7 +112,19 @@ impl Session for ScriptedSession {
     fn needs_frames(&self) -> bool {
         !self.log.borrow().presents_itself
     }
+    fn try_paint_overlay(&mut self, _: Placement, _: &mut Window) -> bool {
+        self.log.borrow_mut().overlay = true;
+        true
+    }
+    fn present_frame(&mut self) -> bool {
+        let mut log = self.log.borrow_mut();
+        if log.overlay {
+            log.native_frames += 1;
+        }
+        log.overlay
+    }
     fn paint(&mut self, _placement: Placement, _window: &mut Window, _cx: &mut App) {
+        self.log.borrow_mut().overlay = false;
         self.log.borrow_mut().paints += 1;
     }
 }
@@ -352,6 +366,7 @@ fn dropping_the_player_drops_the_session(cx: &mut TestAppContext) {
 struct Stage {
     player: Entity<VideoPlayer>,
     shown: bool,
+    overlay: bool,
 }
 
 impl gpui::Render for Stage {
@@ -359,7 +374,11 @@ impl gpui::Render for Stage {
         use gpui::{ParentElement, Styled};
         let stage = gpui::div().size_full();
         if self.shown {
-            stage.child(gpui_av::video(&self.player).size_full())
+            stage.child(
+                gpui_av::video(&self.player)
+                    .prefer_native_overlay(self.overlay)
+                    .size_full(),
+            )
         } else {
             stage
         }
@@ -375,6 +394,7 @@ fn the_session_is_mounted_while_its_element_shows_the_picture(cx: &mut TestAppCo
         |_, _| Stage {
             player,
             shown: true,
+            overlay: false,
         }
     });
     cx.run_until_parked();
@@ -436,6 +456,7 @@ fn frames_asked_for(presents_itself: bool, cx: &mut TestAppContext) -> usize {
         |_, _| Stage {
             player,
             shown: true,
+            overlay: false,
         }
     });
     sink(&log).info(MediaInfo {
@@ -479,6 +500,7 @@ fn frame_ready_repaints_a_paused_view_without_a_player_event(cx: &mut TestAppCon
     let (stage, cx) = cx.add_window_view(|_, _| Stage {
         player,
         shown: true,
+        overlay: false,
     });
     cx.run_until_parked();
     let before = log.borrow().paints;
@@ -500,4 +522,53 @@ fn frame_ready_repaints_a_paused_view_without_a_player_event(cx: &mut TestAppCon
     sink.frame_ready();
     cx.run_until_parked();
     assert_eq!(notifications.get(), 0);
+}
+
+#[gpui::test]
+fn native_presentation_through_fallback_yields_to_subtitles(cx: &mut TestAppContext) {
+    let (backend, log) = scripted();
+    log.borrow_mut().presents_itself = true;
+    let chain = Rc::new(gpui_av::Fallback::new([backend]));
+    let player = cx.new(|cx| VideoPlayer::with_backend(source(), chain, cx));
+    let sink = sink(&log);
+    sink.info(MediaInfo {
+        natural_size: Some(size(640, 360)),
+        has_video: true,
+        ..MediaInfo::default()
+    });
+    sink.state(PlaybackState::Playing);
+    cx.run_until_parked();
+    let (stage, cx) = cx.add_window_view(|_, cx| {
+        cx.observe(&player, |_, _, cx| cx.notify()).detach();
+        Stage {
+            player: player.clone(),
+            shown: true,
+            overlay: true,
+        }
+    });
+    cx.run_until_parked();
+    assert!(log.borrow().overlay);
+    let before = log.borrow().paints;
+    sink.frame_ready();
+    cx.run_until_parked();
+    assert_eq!(log.borrow().native_frames, 1);
+    assert_eq!(log.borrow().paints, before);
+    player.update(cx, |p, cx| {
+        p.set_subtitles(Some(gpui_av::Subtitles::default()), cx)
+    });
+    cx.run_until_parked();
+    assert!(!log.borrow().overlay);
+    let before = log.borrow().paints;
+    sink.frame_ready();
+    cx.run_until_parked();
+    assert_eq!(log.borrow().paints, before + 1);
+    player.update(cx, |p, cx| p.set_subtitles(None, cx));
+    cx.run_until_parked();
+    assert!(log.borrow().overlay);
+    stage.update(cx, |s, cx| {
+        s.overlay = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!log.borrow().overlay);
 }

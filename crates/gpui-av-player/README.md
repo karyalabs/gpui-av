@@ -63,6 +63,38 @@ web backend, where playback may need a user gesture. The buttons cycle
 through tracks the backend reports. Use `VideoPlayer::set_subtitles` for
 sidecar files.
 
+## Lower CPU use on a local X11 desktop
+
+For a single opaque rectangular picture with no menus or GPUI elements
+covering it, allow GStreamer to present through a native child window.
+The controls stay in GPUI. Try it from a checkout with
+
+```sh
+cargo run --release -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4" --overlay
+```
+
+Use a checkout containing the overlay API for this option. The earlier
+Git pin above only has the standard presenter.
+
+```rust
+let view = cx.new(|cx| PlayerView::new(player.clone(), cx).with_native_overlay());
+```
+
+With custom controls, use `video(&player).prefer_native_overlay(true)`.
+Check `player.presenter()` after paint for `"overlay"`. GPUI no longer
+receives per-picture repaints while the overlay is active. Use a timer
+for a playback clock as PlayerView does.
+
+The child follows rectangular clipping and resizing. It sits above the
+GPUI scene, so keep the default presenter for overlapping menus, multiple
+views of one player, transparency, rounded masks and in-scene captures.
+Use `VideoPlayer::set_subtitles` for sidecar files. That and selecting a
+text track restore the GPUI image path so captions can draw. A separate
+`captions(...).subtitles(...)` element cannot signal the player to do this.
+Wayland and unsupported displays keep the regular backend.
+
+[Measurements and reproduction](../../experiments/e2-gstreamer/x11-overlay/README.md)
+
 ## Keyboard
 
 Focus the player by clicking in it. Shortcuts apply only while it has focus.

@@ -37,6 +37,7 @@ pub struct PlayerView {
     volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     adjusting_volume: bool,
     fullscreen: bool,
+    overlay: bool,
     ticker: Option<Task<()>>,
 }
 
@@ -73,6 +74,7 @@ impl PlayerView {
             volume_bounds: Default::default(),
             adjusting_volume: false,
             fullscreen: false,
+            overlay: false,
             ticker: None,
         };
         this.update_ticker(cx);
@@ -86,17 +88,25 @@ impl PlayerView {
         self
     }
 
+    /// Permit a rectangular native child above GPUI on local X11.
+    /// Use only when no GPUI content needs to cover the picture.
+    pub fn with_native_overlay(mut self) -> Self {
+        self.overlay = true;
+        self
+    }
+
     /// The underlying entity, for host commands and event subscriptions.
     pub fn player(&self) -> &Entity<VideoPlayer> {
         &self.player
     }
 
     fn update_ticker(&mut self, cx: &mut Context<Self>) {
-        // Native video already repaints the view for each picture. Audio
-        // and browser overlays need a clock only while playback advances.
+        // In-scene video already repaints for each picture. Overlays
+        // and audio need a clock only while playback advances. The
+        // overlay preference takes effect at paint, after construction.
         let player = self.player.read(cx);
         let needed = player.state() == &PlaybackState::Playing
-            && (player.natural_size().is_none() || player.presenter() == "overlay");
+            && (self.overlay || player.natural_size().is_none() || player.presenter() == "overlay");
         if !needed {
             self.ticker = None;
         } else if self.ticker.is_none() {
@@ -105,7 +115,15 @@ impl PlayerView {
                     cx.background_executor()
                         .timer(Duration::from_millis(250))
                         .await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    if this
+                        .update(cx, |this, cx| {
+                            let player = this.player.read(cx);
+                            if player.natural_size().is_none() || player.presenter() == "overlay" {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -557,6 +575,9 @@ impl PlayerView {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.overlay && self.ticker.is_none() {
+            self.update_ticker(cx);
+        }
         let player = self.player.read(cx);
         let status = match player.state() {
             PlaybackState::Failed(error) => {
@@ -575,7 +596,11 @@ impl Render for PlayerView {
             .flex_1()
             .min_h_0()
             .bg(rgb(0x090b0e))
-            .child(video(&self.player).size_full())
+            .child(
+                video(&self.player)
+                    .prefer_native_overlay(self.overlay)
+                    .size_full(),
+            )
             .child(captions(&self.player))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| this.run(Command::Toggle, cx)));

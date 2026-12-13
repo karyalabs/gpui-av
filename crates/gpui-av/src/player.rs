@@ -195,6 +195,13 @@ impl VideoPlayer {
         }
         match event {
             BackendEvent::FrameReady => {
+                if self
+                    .session
+                    .as_mut()
+                    .is_some_and(|session| session.present_frame())
+                {
+                    return;
+                }
                 for view in self.views.iter().filter_map(Weak::upgrade) {
                     App::notify(cx, *view);
                 }
@@ -436,8 +443,21 @@ impl VideoPlayer {
         Box::new((view, guard))
     }
 
-    pub(crate) fn paint(&mut self, placement: Placement, window: &mut Window, cx: &mut App) {
+    pub(crate) fn paint(
+        &mut self,
+        placement: Placement,
+        overlay: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         if let Some(session) = &mut self.session {
+            if overlay
+                && self.subtitles.is_none()
+                && self.info.text_track.is_none()
+                && session.try_paint_overlay(placement, window)
+            {
+                return;
+            }
             session.paint(placement, window, cx);
         }
     }

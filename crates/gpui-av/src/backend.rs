@@ -248,6 +248,19 @@ pub trait Session: 'static {
         true
     }
 
+    /// Try a native overlay when the host permits a rectangular surface
+    /// above the GPUI scene. Return false to use normal paint. Tear down
+    /// the overlay on normal paint or when the mount guard drops.
+    fn try_paint_overlay(&mut self, _placement: Placement, _window: &mut Window) -> bool {
+        false
+    }
+
+    /// Called on the UI thread for a frame-ready event. Return true only
+    /// if an active native surface handled it without a GPUI repaint.
+    fn present_frame(&mut self) -> bool {
+        false
+    }
+
     /// Draws the frame that is due now. Called during the paint phase of
     /// every window frame in which the [`video()`](crate::video) element
     /// shows the picture. The session presents the frame however its platform does
