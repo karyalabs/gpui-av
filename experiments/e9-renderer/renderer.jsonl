@@ -1,0 +1,16 @@
+{"mode": "fresh", "cpu_ms": 4.9760845999999965, "median_ms": 3.0101720000000003, "p95_ms": 5.445831, "rss_mib": 64.57421875, "over_budget": 0, "rgb_mae": 0.0}
+{"mode": "reuse", "cpu_ms": 5.796896083333334, "median_ms": 2.990637, "p95_ms": 7.0189639999999995, "rss_mib": 64.60546875, "over_budget": 1, "rgb_mae": 0.0}
+{"mode": "intermediate", "cpu_ms": 8.001553549999999, "median_ms": 2.298181, "p95_ms": 4.748577, "rss_mib": 65.35546875, "over_budget": 0, "rgb_mae": 1.09109375}
+{"mode": "direct", "cpu_ms": 4.966226441666667, "median_ms": 1.3395460000000001, "p95_ms": 2.463509, "rss_mib": 64.40625, "over_budget": 0, "rgb_mae": 1.09109375}
+{"mode": "reuse", "cpu_ms": 3.4304685291666672, "median_ms": 1.244321, "p95_ms": 1.766403, "rss_mib": 64.60546875, "over_budget": 0, "rgb_mae": 0.0}
+{"mode": "direct", "cpu_ms": 4.756844374999999, "median_ms": 1.33744, "p95_ms": 2.0411650000000003, "rss_mib": 64.15234375, "over_budget": 0, "rgb_mae": 1.09109375}
+{"mode": "fresh", "cpu_ms": 3.744164420833333, "median_ms": 1.343995, "p95_ms": 2.830882, "rss_mib": 64.6015625, "over_budget": 0, "rgb_mae": 0.0}
+{"mode": "intermediate", "cpu_ms": 8.032037233333332, "median_ms": 2.282301, "p95_ms": 3.303124, "rss_mib": 65.11328125, "over_budget": 0, "rgb_mae": 1.09109375}
+{"mode": "direct", "cpu_ms": 4.663072733333334, "median_ms": 1.255796, "p95_ms": 1.783764, "rss_mib": 64.10546875, "over_budget": 0, "rgb_mae": 1.09109375}
+{"mode": "intermediate", "cpu_ms": 8.121994462500004, "median_ms": 2.2401050000000002, "p95_ms": 3.766022, "rss_mib": 65.41015625, "over_budget": 0, "rgb_mae": 1.09109375}
+{"mode": "reuse", "cpu_ms": 3.399085195833334, "median_ms": 1.190007, "p95_ms": 1.559146, "rss_mib": 64.40625, "over_budget": 0, "rgb_mae": 0.0}
+{"mode": "fresh", "cpu_ms": 3.7776765666666656, "median_ms": 1.333725, "p95_ms": 2.421176, "rss_mib": 64.75390625, "over_budget": 0, "rgb_mae": 0.0}
+{"mode": "intermediate", "cpu_ms": 8.13467587916667, "median_ms": 2.271074, "p95_ms": 2.932849, "rss_mib": 65.10546875, "over_budget": 0, "rgb_mae": 1.09109375}
+{"mode": "fresh", "cpu_ms": 3.573286712500003, "median_ms": 1.378479, "p95_ms": 2.735118, "rss_mib": 64.50390625, "over_budget": 0, "rgb_mae": 0.0}
+{"mode": "direct", "cpu_ms": 4.889508304166664, "median_ms": 1.502337, "p95_ms": 2.7080569999999997, "rss_mib": 64.0859375, "over_budget": 0, "rgb_mae": 1.09109375}
+{"mode": "reuse", "cpu_ms": 3.3793762708333333, "median_ms": 1.213494, "p95_ms": 1.606516, "rss_mib": 64.45703125, "over_budget": 0, "rgb_mae": 0.0}

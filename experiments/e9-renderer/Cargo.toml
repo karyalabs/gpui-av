@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "renderer-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
+pollster = "0.4"
+cpu-time = "1"
+memory-stats = "1.2"

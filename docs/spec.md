@@ -602,6 +602,26 @@ median CPU changed from 37.36% to 36.38% and RSS from 188.87 to 189.09
 MiB at 23.95 fps and 0.5 drops per ten seconds in both builds. Run
 ranges overlap. The 30% CPU and lower memory goals remain open.
 
+### Renderer direction under evaluation
+
+[E9](../experiments/e9-renderer/) records the independent Plays,
+gpui-media, Alhazen and Jellybeam reviews, authors, license checks,
+implementation links and raw measurements. Treat the session boundary
+as provisional. Keep playback timing separate from renderer ownership.
+Negotiate accepted formats, device, color treatment and scene constraints
+before decode and again when the display or device changes.
+
+The next upstream prototype should reuse a window-owned video resource,
+then evaluate direct sampling of imported planes. On software Vulkan,
+reusing a packed texture cost 3.42 versus 3.76 ms of CPU per frame.
+Direct NV12 drawing cost 4.82 versus 8.08 ms through an intermediate.
+These exclude decode, BGRA conversion and the window. In the actual
+player, deferring the copy until paint raised the median from 37.09%
+to 37.85% at unchanged 23.90 fps. Keep the streaming-thread copy as
+the control. Preserve ten-bit precision until tone mapping or verified
+extended output. Do not use a native sibling view for inline chat video.
+Require hardware tests before replacing the production path.
+
 ### Audio-only playback and attachment lifecycle
 
 `Source::audio_only()` requests sound without a picture. The same
@@ -637,6 +657,7 @@ question; when it is done, the answer is folded into this spec.
 | E6 | Can we build on gpui-video-player or alhazen instead of writing backends? | **Done 2026-11-12: no; reuse ideas.** See `experiments/e6-existing-crates` |
 | E7 | Containers the platform will not open (MKV on AVFoundation and in browsers): our own Rust demuxer feeding VideoToolbox / WebCodecs (Mediabunny on the web), or an optional GStreamer backend on macOS? | The MKV clips in the corpus play on macOS and in Chrome through the chosen path; cost measured. **Path chosen 2026-11-15: remux to fragmented MP4 in pure Rust (`gpui-av-remux`) and keep the platform player, fed through an HLS playlist on macOS and Media Source Extensions on the web.** In the sandbox every frame comes through, decoded video matches the source frame for frame, A/V sync is kept to the millisecond, and 30 MB remux in 0.08 s. In Chromium through MSE every Matroska and WebM clip it has decoders for plays and seeks; the AVFoundation HLS path and Safari and Firefox wait on the Mac check. See `experiments/e7-mkv-remux` |
 | E8 | macOS HDR output | Stock GPUI uses standard range. The extended range experiment required a fork. |
+| E9 | Which renderer boundary should replace the current one? | [Software comparisons and HDR probes](../experiments/e9-renderer/) complete. Physical GPU and HDR display tests remain open. |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3
