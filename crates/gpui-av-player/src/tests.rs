@@ -1,0 +1,195 @@
+use std::cell::RefCell;
+
+use gpui::{TestAppContext, VisualTestContext, size};
+use gpui_av::{Backend, Error, EventSink, MediaInfo, Placement, Session, Source, Track};
+
+use super::*;
+
+#[derive(Default)]
+struct Record {
+    seeks: RefCell<Vec<Duration>>,
+    tracks: RefCell<Vec<(TrackKind, Option<usize>)>>,
+    sink: RefCell<Option<EventSink>>,
+}
+
+struct Mock(Rc<Record>);
+
+impl Backend for Mock {
+    fn name(&self) -> &'static str {
+        "mock"
+    }
+    fn open(&self, _: Source, events: EventSink, _: &mut App) -> Result<Box<dyn Session>, Error> {
+        events.info(MediaInfo {
+            duration: Some(Duration::from_secs(20)),
+            natural_size: Some(size(640, 360)),
+            has_video: true,
+            tracks: vec![
+                Track::new(TrackKind::Audio, 0),
+                Track::new(TrackKind::Audio, 2),
+                Track::new(TrackKind::Text, 1),
+            ],
+            audio_track: Some(0),
+            ..Default::default()
+        });
+        events.state(PlaybackState::Paused);
+        *self.0.sink.borrow_mut() = Some(events);
+        Ok(Box::new(Mock(self.0.clone())))
+    }
+}
+
+impl Session for Mock {
+    fn needs_frames(&self) -> bool {
+        false
+    }
+    fn play(&mut self) {
+        self.0
+            .sink
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .state(PlaybackState::Playing);
+    }
+    fn pause(&mut self) {
+        self.0
+            .sink
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .state(PlaybackState::Paused);
+    }
+    fn seek(&mut self, target: Duration) {
+        self.0.seeks.borrow_mut().push(target);
+    }
+    fn set_muted(&mut self, _: bool) {}
+    fn set_volume(&mut self, _: f32) {}
+    fn set_looping(&mut self, _: bool) {}
+    fn select_track(&mut self, kind: TrackKind, index: Option<usize>) {
+        self.0.tracks.borrow_mut().push((kind, index));
+    }
+    fn position(&self) -> Duration {
+        Duration::from_secs(18)
+    }
+    fn paint(&mut self, _: Placement, _: &mut Window, _: &mut App) {}
+}
+
+fn setup(cx: &mut TestAppContext) -> (Entity<PlayerView>, Rc<Record>, &mut VisualTestContext) {
+    let log = Rc::new(Record::default());
+    let player = cx.new(|cx| {
+        VideoPlayer::with_backend(Source::file("demo.mp4"), Rc::new(Mock(log.clone())), cx)
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let view = PlayerView::new(player, cx);
+        window.focus(&view.focus_handle(cx), cx);
+        view
+    });
+    cx.run_until_parked();
+    (view, log, cx)
+}
+
+#[gpui::test]
+fn focused_shortcuts_drive_the_original_player(cx: &mut TestAppContext) {
+    let (view, log, cx) = setup(cx);
+    cx.simulate_keystrokes("space right left home down m l");
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let player = view.player().read(cx);
+        assert_eq!(player.state(), &PlaybackState::Playing);
+        assert_eq!(player.volume(), 0.95);
+        assert!(player.muted() && player.looping());
+        assert!(view.ticker.is_none());
+    });
+    assert_eq!(
+        log.seeks.borrow().as_slice(),
+        [20, 13, 0].map(Duration::from_secs)
+    );
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.player().read(cx).state(), &PlaybackState::Paused)
+    });
+}
+
+#[gpui::test]
+fn scrub_commits_once_and_clamps_outside_the_rail(cx: &mut TestAppContext) {
+    let (view, log, cx) = setup(cx);
+    let bounds = view.read_with(cx, |view, _| view.timeline.get());
+    let mut at = bounds.center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Default::default());
+    at.x += bounds.size.width * 0.25;
+    cx.simulate_mouse_move(at, MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    assert!(log.seeks.borrow().is_empty());
+    assert_eq!(
+        view.read_with(cx, |view, _| view.preview),
+        Some(Duration::from_secs(15))
+    );
+    at.x = px(1.);
+    cx.simulate_mouse_up(at, MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    assert_eq!(log.seeks.borrow().as_slice(), [Duration::ZERO]);
+}
+
+#[gpui::test]
+fn track_selection_uses_backend_indices_and_cycles_captions_off(cx: &mut TestAppContext) {
+    let (view, log, cx) = setup(cx);
+    view.update(cx, |view, cx| {
+        view.run(Command::Next(TrackKind::Audio), cx);
+        view.run(Command::Next(TrackKind::Text), cx);
+        let mut info = view.player.read(cx).info().clone();
+        info.text_track = Some(1);
+        log.sink.borrow().as_ref().unwrap().info(info);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| view.run(Command::Next(TrackKind::Text), cx));
+    assert_eq!(
+        log.tracks.borrow().as_slice(),
+        [
+            (TrackKind::Audio, Some(2)),
+            (TrackKind::Text, Some(1)),
+            (TrackKind::Text, None)
+        ]
+    );
+}
+
+#[test]
+fn elapsed_time_displays_hours_for_long_films() {
+    assert_eq!(clock(Duration::from_secs(65)), "1:05");
+    assert_eq!(clock(Duration::from_secs(3665)), "1:01:05");
+}
+
+#[gpui::test]
+fn volume_drag_unmutes_and_clamps(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx);
+    cx.simulate_keystrokes("m");
+    let bounds = view.read_with(cx, |view, _| view.volume_bounds.get());
+    cx.simulate_mouse_down(bounds.center(), MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let player = view.player.read(cx);
+        assert!(!player.muted());
+        assert_eq!(player.volume(), 0.5);
+    });
+    let mut end = bounds.center();
+    end.x += bounds.size.width;
+    cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| assert_eq!(view.player.read(cx).volume(), 1.));
+}
+
+#[gpui::test]
+fn live_audio_has_a_clock_while_playing_and_no_relative_seek(cx: &mut TestAppContext) {
+    let (view, log, cx) = setup(cx);
+    let sink = log.sink.borrow().clone().unwrap();
+    sink.info(MediaInfo {
+        has_audio: Some(true),
+        ..Default::default()
+    });
+    sink.state(PlaybackState::Playing);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("right");
+    assert!(log.seeks.borrow().is_empty());
+    assert!(view.read_with(cx, |view, _| view.ticker.is_some()));
+    sink.state(PlaybackState::Paused);
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.ticker.is_none()));
+}

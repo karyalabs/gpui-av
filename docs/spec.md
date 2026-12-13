@@ -205,8 +205,10 @@ cx.subscribe(&player, |this, player, event: &PlayerEvent, cx| { /* ... */ });
 Commands: `play`, `pause`, `seek(Duration)`, `set_volume(f32)`, `set_muted`,
 `set_looping`. Queries: `position`, `duration`, `natural_size`, `state`,
 `info`, `buffered`. Events: `StateChanged`,
-`InfoChanged`, `Seeked`. Controls (play button, timeline, volume, fullscreen) live in gpuicn,
-not here, so gpui-av stays a media crate.
+`InfoChanged`, `Seeked`. Controls live in the separate, optional
+`gpui-av-player` crate while the component is tried in GPUI apps ahead
+of the planned gpuicn integration. The media crate stays independent
+of the controls.
 
 ### 4.2 How the crates fit (as built)
 
@@ -216,6 +218,7 @@ crates/gpui-av-avfoundation   macOS backend (E1), depends on gpui-av
 crates/gpui-av-web            web backend (E3), depends on gpui-av
 crates/gpui-av-gstreamer      Linux backend (E2), depends on gpui-av
 crates/gpui-av-mediafoundation Windows backend (S6), depends on gpui-av
+crates/gpui-av-player         optional embeddable controls for an existing player
 crates/gpui-av-platform       the platform's backends in one call (S2)
 crates/gpui-av-remux          Matroska and WebM to fragmented MP4 (E7), no deps
 lab/                          gpui-av-lab (L0), with its test-pattern backend
@@ -334,6 +337,14 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   the lab's stats panel and bench, and keeps the last counts after a
   failure. `Backend::presenter` names how frames reach the screen
   (`surface`, `image`, `overlay`).
+- **Embeddable controls (2026-12-13).** [`PlayerView`](../crates/gpui-av-player/)
+  takes an existing `Entity<VideoPlayer>`. The host sets the backend,
+  source, autoplay policy and sidecar subtitles. The view draws video
+  and captions above the transport so controls stay clear of web overlays.
+  The timeline previews the requested time and commits one seek on
+  release. Native pictures drive updates. Audio-only playback and the
+  browser overlay use a 250 ms timer while playing. Shortcuts are local
+  to the focused view. Window fullscreen is opt-in.
 - **The lab (L0, first part).** `lab/` is `gpui-av-lab`: a clip list (files,
   folders and URLs from the command line, plus built-in patterns), a
   backend switcher, the player with transport buttons, and a stats panel.
