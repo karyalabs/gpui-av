@@ -65,6 +65,12 @@ Work in this order. Close an item with linked measurements or tests.
    both kinds of replacement immediately. The median drop count added
    on paused return fell from 254 to zero. Continue to count failed
    copies, late sink frames and boundary replacements as drops.
+   [E18](../experiments/e18-composition/) measured the full player
+   paused at 0.52% CPU, rising to 30.17% under forced 24 Hz redraws
+   of the same picture and 8.70% when redrawing the empty window.
+   Explicit mip level zero in the GPUI image shader raised median
+   playback CPU from 36.21% to 40.48% and RSS from 170.31 to 171.15
+   MiB. Keep stock sampling. Measure blending and presentation next.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
    patch optional. Propose a minimal upstream GPUI change if it wins.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
@@ -83,7 +89,10 @@ Work in this order. Close an item with linked measurements or tests.
    Audio gets a single compact transport with no video canvas. Validate
    320/480/800 px, keyboard focus, screen reader labels, contrast, seek
    preview, loading and recovery. Compare idle redraws and full playback
-   against the same-size blank panel. Avoid per-frame UI animations.
+   against the same-size blank panel. [E18](../experiments/e18-composition/)
+   measured full vs blank at 38.35 vs 36.18% CPU and 168.40 vs
+   158.72 MiB RSS during playback. Both had zero idle root renders.
+   Investigate text and icon residency. Avoid per-frame UI animations.
 7. [ ] **Matty last.** Exercise the shipped attachment API in a scrolling
    message list, check cancellation and credential boundaries on redirects,
    and verify resources return to baseline as rows leave the window.
@@ -776,6 +785,7 @@ question; when it is done, the answer is folded into this spec.
 | E15 | Can system decoder choice reduce the memory floor? | [Linux decoder comparison](../experiments/e15-decoders/). Keep system defaults. |
 | E16 | Can playback avoid fully clipped uploads? | [GPUI clipping and paused return](../experiments/e16-clipping/), verified on Linux software Vulkan. |
 | E17 | Can older image storage be reused profitably? | [CPU buffer and frame lifetime comparison](../experiments/e17-lifetime/). Keep explicit retirement and stock GPUI. |
+| E18 | What does repainting an unchanged picture cost? | [Composition measurements and shader experiment](../experiments/e18-composition/). |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3
