@@ -421,27 +421,46 @@ mod tests {
         assert!(origin("file:///a").is_none());
     }
 
-    /// playbin plays a clip with a token through the proxy, seeking with
-    /// ranges, and the token never leaves the source's origin. Needs a clip
-    /// (`GPUI_AV_CLIP`) and `gst-launch-1.0`; nothing is played out loud.
-    #[test]
-    #[ignore = "needs GPUI_AV_CLIP and gst-launch-1.0"]
-    fn playbin_plays_through_the_proxy() {
+    /// Exercise the backend's actual playbin and source-setup callback.
+    /// Run with http_proxy=http://127.0.0.1:1 and no_proxy=127.0.0.1,localhost
+    /// to catch a loopback request going through a fixed HTTP proxy.
+    #[gpui::test]
+    #[ignore = "needs GPUI_AV_CLIP, GStreamer and libsoup 3"]
+    fn playbin_plays_through_the_proxy(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        use gpui_av::{PlaybackState, Source, VideoPlayer};
+        use std::rc::Rc;
+        use std::time::{Duration, Instant};
+
         let clip =
             std::fs::read(std::env::var("GPUI_AV_CLIP").expect("GPUI_AV_CLIP")).expect("clip");
         let (port, log) = server(clip);
-        let url = format!("http://127.0.0.1:{port}/hop/clip");
-        let fetch = fetch(&url).expect("libsoup 3");
-        let proxy = HlsProxy::start(&url, fetch).expect("proxy");
-        let status = std::process::Command::new("gst-launch-1.0")
-            .args(["-q", "playbin3", &format!("uri={}", proxy.url())])
-            .args([
-                "video-sink=fakesink sync=false",
-                "audio-sink=fakesink sync=false",
-            ])
-            .status()
-            .expect("gst-launch-1.0");
-        assert!(status.success(), "{status}");
+        let source =
+            Source::url(format!("http://127.0.0.1:{port}/hop/clip")).header("X-Emby-Token", TOKEN);
+        // Native streaming threads wake the GPUI executor in real time.
+        cx.executor().allow_parking();
+        let player = cx.new(|cx| {
+            let mut player =
+                VideoPlayer::with_backend(source, Rc::new(crate::GStreamerBackend::new()), cx);
+            player.set_muted(true, cx);
+            player.play();
+            player
+        });
+        let start = Instant::now();
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+            let (state, position) = player.read_with(cx, |p, _| (p.state().clone(), p.position()));
+            assert!(!matches!(state, PlaybackState::Failed(_)), "{state:?}");
+            if state == PlaybackState::Playing && position > Duration::from_millis(100) {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "stuck in {state:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let log = log.lock().unwrap().clone();
         eprintln!("{} requests upstream", log.len());
         assert!(

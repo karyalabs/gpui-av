@@ -189,6 +189,7 @@ library!(Glib {
 });
 
 library!(GObject {
+    g_type_name_from_instance: unsafe extern "C" fn(*mut c_void) -> *const c_char,
     g_object_set: unsafe extern "C" fn(*mut c_void, *const c_char, ...),
     g_object_get: unsafe extern "C" fn(*mut c_void, *const c_char, ...),
     g_object_class_find_property: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
@@ -197,7 +198,7 @@ library!(GObject {
         *const c_char,
         *mut c_void,
         *mut c_void,
-        Option<GDestroyNotify>,
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
         c_int,
     ) -> std::ffi::c_ulong,
     g_signal_emit_by_name: unsafe extern "C" fn(*mut c_void, *const c_char, ...),

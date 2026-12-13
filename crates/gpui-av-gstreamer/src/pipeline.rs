@@ -165,7 +165,7 @@ pub(crate) struct Pipeline {
     bus: *mut c_void,
     sink: Object,
     pub shared: Arc<Shared>,
-    header_setup: Option<Arc<HeaderSetup>>,
+    source_setup: Option<Arc<SourceSetup>>,
     /// A local file: all of it is there to play.
     local: bool,
     /// Where playbin sends the selected text track.
@@ -174,9 +174,9 @@ pub(crate) struct Pipeline {
     colour: Option<ColorInfo>,
 }
 
-/// The request headers, and whether the source playbin picked could not
-/// take them.
-struct HeaderSetup {
+/// Set up either the local hop to our proxy or direct source headers.
+struct SourceSetup {
+    loopback_uri: Option<CString>,
     headers: Vec<(CString, CString)>,
     refused: AtomicBool,
 }
@@ -190,9 +190,14 @@ impl Pipeline {
         api: &'static Api,
         uri: &str,
         headers: &[(String, String)],
+        proxy: Option<&gpui_av_remux::HlsProxy>,
         colorimetry: Option<&str>,
         events: gpui_av::EventSink,
     ) -> Result<Self, Error> {
+        let (uri, headers) = match proxy {
+            Some(proxy) => (proxy.url(), &[][..]),
+            None => (uri, headers),
+        };
         let local = uri.starts_with("file:");
         let uri = c_string(uri)?;
         let headers = headers
@@ -293,20 +298,21 @@ impl Pipeline {
                 ptr::null::<c_void>(),
             );
 
-            let header_setup = (!headers.is_empty()).then(|| {
-                Arc::new(HeaderSetup {
+            let source_setup = (proxy.is_some() || !headers.is_empty()).then(|| {
+                Arc::new(SourceSetup {
+                    loopback_uri: proxy.map(|_| uri.clone()),
                     headers,
                     refused: AtomicBool::new(false),
                 })
             });
-            if let Some(setup) = &header_setup {
-                let headers = Arc::into_raw(setup.clone());
+            if let Some(setup) = &source_setup {
+                let data = Arc::into_raw(setup.clone());
                 (gobject.g_signal_connect_data)(
                     playbin,
                     c"source-setup".as_ptr(),
                     on_source_setup as *mut c_void,
-                    headers as *mut c_void,
-                    Some(release_headers),
+                    data as *mut c_void,
+                    Some(release_setup),
                     0,
                 );
             }
@@ -340,7 +346,7 @@ impl Pipeline {
                 bus,
                 sink,
                 shared,
-                header_setup,
+                source_setup,
                 local,
                 text_sink,
                 colour,
@@ -351,7 +357,7 @@ impl Pipeline {
     /// Whether the source playbin chose for the URL cannot send request
     /// headers, so the media must not play.
     pub fn headers_refused(&self) -> bool {
-        self.header_setup
+        self.source_setup
             .as_ref()
             .is_some_and(|setup| setup.refused.load(Ordering::Acquire))
     }
@@ -1009,10 +1015,42 @@ unsafe extern "C" fn on_source_setup(
     data: *mut c_void,
 ) {
     let Ok(api) = ffi::api() else { return };
-    // SAFETY: `data` is the header list this handler was connected with,
-    // alive until `release_headers`; `source` is a valid element.
+    // SAFETY: `data` is the source setup this handler was connected with,
+    // alive until `release_setup`; `source` is a valid element.
     unsafe {
-        let setup = &*(data as *const HeaderSetup);
+        let setup = &*(data as *const SourceSetup);
+        if let Some(uri) = &setup.loopback_uri {
+            // souphttpsrc reads http_proxy as a fixed resolver, ignoring
+            // no_proxy. Use GIO's direct connection only for the exact
+            // URL our own server generated. Upstream libsoup lookups keep
+            // their usual proxy policy. Both properties are strings on
+            // GstSoupHTTPSrc. g_object_get returns an owned copy.
+            let name = (api.gobject.g_type_name_from_instance)(source);
+            if ffi::string(name).as_deref() != Some("GstSoupHTTPSrc") {
+                return;
+            }
+            let mut location: *mut c_char = ptr::null_mut();
+            (api.gobject.g_object_get)(
+                source,
+                c"location".as_ptr(),
+                &mut location,
+                ptr::null::<c_void>(),
+            );
+            if location.is_null() {
+                return;
+            }
+            let local = std::ffi::CStr::from_ptr(location) == uri.as_c_str();
+            (api.glib.g_free)(location.cast());
+            if local {
+                (api.gobject.g_object_set)(
+                    source,
+                    c"proxy".as_ptr(),
+                    c"direct://".as_ptr(),
+                    ptr::null::<c_void>(),
+                );
+            }
+            return;
+        }
         // G_OBJECT_GET_CLASS: the class pointer is an instance's first field.
         let class = *(source as *const *mut c_void);
         if (api.gobject.g_object_class_find_property)(class, c"extra-headers".as_ptr()).is_null() {
@@ -1043,9 +1081,9 @@ unsafe extern "C" fn on_source_setup(
 /// `G_TYPE_STRING`: fundamental type 16, shifted by two.
 const G_TYPE_STRING: usize = 16 << 2;
 
-unsafe extern "C" fn release_headers(data: *mut c_void) {
+unsafe extern "C" fn release_setup(data: *mut c_void, _closure: *mut c_void) {
     // SAFETY: the pointer came from `Arc::into_raw` in `Pipeline::new`.
-    drop(unsafe { Arc::from_raw(data as *const HeaderSetup) });
+    drop(unsafe { Arc::from_raw(data as *const SourceSetup) });
 }
 
 unsafe extern "C" fn release_shared(data: *mut c_void) {
