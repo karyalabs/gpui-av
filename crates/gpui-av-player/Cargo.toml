@@ -1,0 +1,29 @@
+[package]
+name = "gpui-av-player"
+description = "An embeddable GPUI player with playback controls for gpui-av."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-av.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui-av-platform = { workspace = true, features = ["avfoundation", "mediafoundation", "gstreamer"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-platform = { workspace = true, features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui-platform = { workspace = true, features = ["runtime_shaders"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+gpui-platform.workspace = true

@@ -11,7 +11,31 @@ in Chrome through one API; nothing is published to crates.io yet. The plan,
 the roadmap (section 5.3) and the experiments behind it are in
 [docs/spec.md](docs/spec.md).
 
-## Use it
+## Embed a player with controls
+
+Add [`gpui-av-player`](crates/gpui-av-player/README.md) to a GPUI app
+for an embeddable view with a timeline, captions, track selection, volume
+and keyboard controls. Call `gpui_av_platform::init(cx)` once at startup.
+
+```rust
+// In the host constructor, keep the view as a field.
+let player = cx.new(|cx| VideoPlayer::new(source, cx));
+let view = cx.new(|cx| gpui_av_player::PlayerView::new(player.clone(), cx));
+
+// In render, give the player a sized parent.
+div().size_full().child(self.view.clone())
+```
+
+The app owns the playback policy. Use `player.update(cx, |p, _| p.play())`
+to start automatically. To try the [standalone example](crates/gpui-av-player/examples/player.rs)
+with the sample below, run
+
+```sh
+scripts/fetch-real-clips.sh --sample
+cargo run -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4"
+```
+
+## Build your own controls
 
 ```rust
 // Once, at startup: the right backends for this platform, tried in order.
@@ -79,6 +103,7 @@ Part of [Karya Labs](https://github.com/karyalabs), alongside
 - `docs/spec.md`: the plan of record.
 - `crates/gpui-av`: the API: the `VideoPlayer` entity, the `video()` element
   and the public `Backend` trait. No `unsafe`, no platform types.
+- `crates/gpui-av-player`: optional controls around an existing player entity.
 - `crates/gpui-av-avfoundation`: the macOS backend (AVFoundation).
 - `crates/gpui-av-web`: the web backend (a `<video>` element kept over the
   GPUI element, on top of the canvas).

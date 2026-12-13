@@ -2086,6 +2086,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-av-player"
+version = "0.0.0"
+dependencies = [
+ "gpui-av",
+ "gpui-av-platform",
+ "gpui-pre",
+ "gpui-pre-platform",
+]
+
+[[package]]
 name = "gpui-av-remux"
 version = "0.0.0"
 
