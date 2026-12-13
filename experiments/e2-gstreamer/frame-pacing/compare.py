@@ -18,6 +18,7 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--lifecycle", action="store_true", help="include startup, drift, paused seeks and release")
     modes.add_argument("--controls", action="store_true", help="measure both standard PlayerViews at 800x530")
     modes.add_argument("--isolate-controls", action="store_true",
                        help="compare an empty bar with live controls at the same size")
@@ -40,6 +41,8 @@ def main():
         command = [binary, CLIP] + (["--overlay"] if native else [])
         if args.isolate_controls:
             command.append("--blank-bar" if name == "before" else "--controls")
+        elif args.lifecycle:
+            command.append("--lifecycle")
         elif args.controls:
             command.append("--controls")
         raw = subprocess.check_output(command, env=env, timeout=45)
@@ -47,7 +50,7 @@ def main():
         if run["backend"] != "gstreamer" or abs(run["media_seconds"] - 10) > 0.5:
             raise RuntimeError(f"unexpected playback: {run}")
         expected = "overlay" if native else "image"
-        if (args.controls or args.overlay or args.isolate_controls) and run.get("presenter") != expected:
+        if (args.lifecycle or args.controls or args.overlay or args.isolate_controls) and run.get("presenter") != expected:
             raise RuntimeError(f"unexpected presenter: {run}")
         if args.isolate_controls and run.get("blank_bar") != (name == "before"):
             raise RuntimeError(f"unexpected control mode: {run}")

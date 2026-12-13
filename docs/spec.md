@@ -30,7 +30,13 @@ Work in this order. Close an item with linked measurements or tests.
    in one diagnostic flattened the growth over 100 opens. Do not change
    host allocator settings in the library. The combined E11
    changes measured 35.51% CPU in the full player with no RSS win.
-3. [ ] Profile visible decode, color conversion, copies, GPUI upload and
+3. [ ] Use the [E13 external baselines](../experiments/e13-reference/README.md)
+   as well as gpui-av's previous release. In the Linux CPU-only run
+   mpv x11 reached 24.05% CPU and 79.83 MiB RSS. That is a stronger
+   software target than the 30% milestone. Do not compare across
+   machines. Run the native video and audio references on real GPUs
+   and sound devices before making a platform claim.
+   Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and
    lower RSS across repeated paired runs before changing the default.
