@@ -16,6 +16,9 @@
 
 #![forbid(unsafe_code)]
 
+mod attachments;
+pub use attachments::AttachmentPlayer;
+
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{

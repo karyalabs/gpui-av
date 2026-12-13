@@ -38,7 +38,36 @@ Hosts still on 0.3.12 can pin gpui-av to
 
 ### Attachments
 
-Create one view on demand when a user opens a downloaded attachment.
+For chat, store one `AttachmentPlayer<Id>` in the parent view. Use a
+unique attachment ID, including when a message has several files. Rows
+can ask for a view every render without opening a decoder.
+
+```rust
+use gpui_av_player::{AttachmentPlayer, Source};
+
+// Once, as a field of the parent view.
+let mut playback = AttachmentPlayer::<String>::default();
+
+// In the click handler, after the file has been downloaded.
+let source = Source::file(path);
+playback.open(id.clone(), if voice { source.audio_only() } else { source }, cx);
+cx.notify();
+
+// In render, inside the matching row. Give video a height.
+let row = div().children(playback.view_for(&id));
+
+// On dismissal or when leaving the channel.
+playback.close(cx);
+cx.notify();
+```
+
+Opening another file pauses the old player before starting the new one.
+Mute and volume carry over. Open the same ID again to retry a download.
+Drop extra handles held by the host to let the previous decoder go.
+Scrolling a row out of view leaves audio running until you call `close`.
+See the [runnable attachment list](examples/attachments.rs).
+
+For a single embedded player, create one view on demand.
 For example, use the completed local path from Matty's
 [`DownloadState::Done`](https://github.com/karyalabs/matty/blob/1a62f9c60f1132418312f9d83c6513b74ec2635f/crates/matty-sync/src/download.rs).
 Keep it in the host, outside the render method. This avoids creating

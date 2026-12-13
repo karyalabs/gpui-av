@@ -624,6 +624,14 @@ Require hardware tests before replacing the production path.
 
 ### Audio-only playback and attachment lifecycle
 
+For a chat list, store one `gpui_av_player::AttachmentPlayer<Id>` in
+the parent. Inactive rows only look up their ID. Opening a file pauses
+the previous session first, including when another part of the host
+retains a handle. Preserve mute and volume across switches. A retry
+creates a fresh view, isolating the new session from late events.
+Use `close` when leaving the channel. The [example](../crates/gpui-av-player/examples/attachments.rs)
+uses local files and supports compact audio and inline video.
+
 `Source::audio_only()` requests sound without a picture. The same
 transport handles playback state, seeking, looping and volume.
 `gpui-av-player` exposes `audio_player` without a view, `PlayerView::audio`
