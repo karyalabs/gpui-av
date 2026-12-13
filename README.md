@@ -11,6 +11,10 @@ in Chrome through one API; nothing is published to crates.io yet. The plan,
 the roadmap (section 5.3) and the experiments behind it are in
 [docs/spec.md](docs/spec.md).
 
+The workspace uses Rust 1.100.1 and stock `gpui-pre` and
+`gpui-pre-platform` 0.3.16 from crates.io. No GPUI fork is required.
+See the [embedding guide](crates/gpui-av-player/README.md) for version pins.
+
 ## Embed a player with controls
 
 Add [`gpui-av-player`](crates/gpui-av-player/README.md) to a GPUI app

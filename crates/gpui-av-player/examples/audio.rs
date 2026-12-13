@@ -11,12 +11,12 @@ fn main() {
     };
     gpui_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(600.), px(100.)), cx);
-        cx.open_window(
+        let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
                     let view = PlayerView::audio(source, cx);
                     view.player().update(cx, |player, _| player.play());
@@ -24,8 +24,11 @@ fn main() {
                     view
                 })
             },
-        )
-        .expect("open audio window");
+        );
+        cx.spawn(async move |_| {
+            opened.await.expect("open audio window");
+        })
+        .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
 }

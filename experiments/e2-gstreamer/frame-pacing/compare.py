@@ -19,9 +19,13 @@ def main():
     parser.add_argument("after", type=Path)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--controls", action="store_true", help="measure both standard PlayerViews at 800x530")
+    modes.add_argument("--isolate-controls", action="store_true",
+                       help="compare an empty bar with live controls at the same size")
     modes.add_argument("--overlay", action="store_true", help="require native presentation on the second build")
     parser.add_argument("--x-server-pid", type=int, help="measure a dedicated Linux X server too")
     args = parser.parse_args()
+    if args.isolate_controls and not args.before.samefile(args.after):
+        parser.error("--isolate-controls needs the same pacing binary in both positions")
     env = os.environ.copy()
     if args.x_server_pid:
         env["GPUI_AV_XSERVER_PID"] = str(args.x_server_pid)
@@ -34,14 +38,19 @@ def main():
         binary = getattr(args, name).resolve()
         native = args.overlay and name == "after"
         command = [binary, CLIP] + (["--overlay"] if native else [])
-        if args.controls:
+        if args.isolate_controls:
+            command.append("--blank-bar" if name == "before" else "--controls")
+        elif args.controls:
             command.append("--controls")
         raw = subprocess.check_output(command, env=env, timeout=45)
         run = json.loads(raw)
         if run["backend"] != "gstreamer" or abs(run["media_seconds"] - 10) > 0.5:
             raise RuntimeError(f"unexpected playback: {run}")
-        if (args.controls or args.overlay) and run.get("presenter") != ("overlay" if native else "image"):
+        expected = "overlay" if native else "image"
+        if (args.controls or args.overlay or args.isolate_controls) and run.get("presenter") != expected:
             raise RuntimeError(f"unexpected presenter: {run}")
+        if args.isolate_controls and run.get("blank_bar") != (name == "before"):
+            raise RuntimeError(f"unexpected control mode: {run}")
         if args.x_server_pid:
             if run.get("server_percent") is None:
                 raise RuntimeError("missing X server CPU time")
@@ -51,7 +60,9 @@ def main():
     for name, rows in results.items():
         medians = {
             field: statistics.median(row[field] for row in rows)
-            for field, value in rows[0].items() if isinstance(value, (float, int))
+            for field, value in rows[0].items()
+            if type(value) in (float, int)
+            and not (args.isolate_controls and field in ("renders", "view_fps"))
         }
         print(json.dumps({"median": name, **medians}))
 

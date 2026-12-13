@@ -103,11 +103,7 @@ mod native {
         }
 
         fn presenter(&self) -> &'static str {
-            if cfg!(feature = "karya-gpui") {
-                "surface"
-            } else {
-                "image"
-            }
+            "image"
         }
 
         fn open(

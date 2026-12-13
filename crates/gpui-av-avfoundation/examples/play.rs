@@ -241,15 +241,18 @@ mod macos {
         gpui_platform::application().run(move |cx: &mut App| {
             gpui_av::set_default_backend(Rc::new(AvFoundationBackend::new()), cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
-            cx.open_window(
+            let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..WindowOptions::default()
                 },
-                |_, cx| cx.new(|cx| PlayerView::new(&options, cx)),
-            )
-            .expect("open a window");
-            cx.activate(true);
+                move |_, cx| cx.new(|cx| PlayerView::new(&options, cx)),
+            );
+            cx.spawn(async move |cx| {
+                opened.await.expect("open a window");
+                cx.update(|cx| cx.activate(true));
+            })
+            .detach();
         });
     }
 }

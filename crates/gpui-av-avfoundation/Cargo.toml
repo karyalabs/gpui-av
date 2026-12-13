@@ -11,15 +11,6 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-# Draw frames through Karya Labs' GPUI (spec 4.3): 10-bit, colour-tagged
-# frames and HDR. Needs the app to patch gpui-pre-apple and gpui-pre-macos
-# with the crates on karyalabs/zed's crates/gpui-pre-<version> branch (as
-# this workspace's Cargo.toml does); on stock gpui-pre every frame fails
-# to draw.
-karya-gpui = []
-
-# Everything is macOS only: on other targets this is an empty library.
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui-av.workspace = true
 gpui-av-remux.workspace = true
@@ -46,7 +37,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSURLSession",
     "NSValue",
 ] }
-# The CVPixelBuffer handed to GPUI must be the type gpui-pre 0.3.12 uses:
+# The CVPixelBuffer handed to GPUI must be the type gpui-pre 0.3.16 uses:
 # objc2-core-video 0.3.2 with objc2-core-foundation 0.3.2.
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFString", "CFNumber", "CFDictionary"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = [

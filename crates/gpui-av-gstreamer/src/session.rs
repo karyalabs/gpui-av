@@ -13,7 +13,7 @@ use gpui_av::{
 };
 
 use crate::ffi;
-use crate::pipeline::{Event, Picture, Pipeline};
+use crate::pipeline::{Event, Pipeline};
 
 /// How often the session reads the pipeline's bus. Frames do not wait for
 /// this: they reach the session from GStreamer's own thread.
@@ -62,7 +62,7 @@ struct Inner {
     rotation: Option<Rotation>,
     missing_plugin: Option<String>,
     /// The frame on screen, and its presentation time.
-    shown: Option<(Option<Duration>, Picture)>,
+    shown: Option<(Option<Duration>, std::sync::Arc<gpui::RenderImage>)>,
     /// Only images that went through GPUI need retiring from its atlas.
     uploaded: Option<std::sync::Arc<gpui::RenderImage>>,
     #[cfg(target_os = "linux")]
@@ -460,7 +460,7 @@ impl Session for GstSession {
             return false;
         }
         inner.take_frame();
-        let Some((_, Picture::Image(image))) = &inner.shown else {
+        let Some((_, image)) = &inner.shown else {
             return false;
         };
         match crate::x11::Overlay::place(
@@ -494,8 +494,7 @@ impl Session for GstSession {
             return false;
         }
         inner.take_frame();
-        if let (Some(overlay), Some((_, Picture::Image(image)))) =
-            (&mut inner.overlay, &inner.shown)
+        if let (Some(overlay), Some((_, image))) = (&mut inner.overlay, &inner.shown)
             && overlay.draw(image, inner.presented).is_ok()
         {
             return true;
@@ -638,26 +637,19 @@ impl Session for GstSession {
         let new_frame = inner.presented != shown;
         let started = Instant::now();
         let mut uploaded = None;
-        match inner.shown.as_ref().map(|(_, picture)| picture) {
-            Some(Picture::Image(image)) => {
-                if let Err(error) = window.paint_image(
-                    placement.bounds,
-                    placement.bounds,
-                    Corners::default(),
-                    image.clone(),
-                    0,
-                    false,
-                ) {
-                    log(&format!("could not draw a frame: {error}"));
-                } else {
-                    uploaded = Some(image.clone());
-                }
+        if let Some((_, image)) = &inner.shown {
+            if let Err(error) = window.paint_image(
+                placement.bounds,
+                placement.bounds,
+                Corners::default(),
+                image.clone(),
+                0,
+                false,
+            ) {
+                log(&format!("could not draw a frame: {error}"));
+            } else {
+                uploaded = Some(image.clone());
             }
-            #[cfg(feature = "karya-gpui")]
-            Some(Picture::Video(frame)) => {
-                window.paint_video_frame(placement.bounds, frame.clone());
-            }
-            None => {}
         }
         // Upload first. Removing the last tile frees its entire atlas
         // texture, so dropping the old frame first can force a fresh
@@ -691,17 +683,10 @@ impl Drop for GstSession {
         let per_frame =
             |total: Duration, count: u64| total.as_secs_f64() * 1000.0 / count.max(1) as f64;
         log(&format!(
-            "{copies} frames copied at {:.2} ms each; {} drawn, {:.2} ms each in {}",
+            "{copies} frames copied at {:.2} ms each; {} drawn, {:.2} ms each in paint_image",
             per_frame(copy, copies),
             inner.uploads,
             per_frame(inner.upload, inner.uploads),
-            if cfg!(feature = "karya-gpui") && std::env::var_os("GPUI_AV_DMABUF").is_some() {
-                "paint_video_frame (dmabuf, no copy)"
-            } else if cfg!(feature = "karya-gpui") {
-                "paint_video_frame (NV12, no copy)"
-            } else {
-                "paint_image"
-            },
         ));
     }
 }

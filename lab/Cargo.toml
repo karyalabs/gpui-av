@@ -11,20 +11,8 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-# The workspace builds on Karya Labs' GPUI (spec 4.3), so the lab draws
-# through it by default; `--no-default-features` plays the stock way.
-default = ["karya-gpui"]
-karya-gpui = ["gpui-av-platform/karya-gpui"]
-# Linux frames as NV12 through Karya Labs' GPUI (E5). Off until the patched
-# gpui-pre-wgpu is published; try it with
-# `KARYA_GPUI_REF=<branch> scripts/karya-gpui build -p gpui-av-lab --features karya-gpui-linux`.
-karya-gpui-linux = ["dep:gpui-av-gstreamer", "gpui-av-gstreamer/karya-gpui"]
-
 [dependencies]
 gpui-av.workspace = true
-# Only for the `karya-gpui-linux` feature.
-gpui-av-gstreamer = { workspace = true, optional = true }
 gpui.workspace = true
 gpui-platform.workspace = true
 image.workspace = true

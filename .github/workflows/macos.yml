@@ -1,0 +1,26 @@
+# Stock gpui-pre-apple generates Metal shader sources on Apple hosts.
+name: macOS
+on:
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - "crates/gpui-av-avfoundation/**"
+      - ".github/workflows/macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - run: cargo check --locked --workspace --all-targets

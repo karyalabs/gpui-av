@@ -26,9 +26,6 @@ mediafoundation = ["dep:gpui-av-mediafoundation"]
 gstreamer = ["dep:gpui-av-gstreamer"]
 # The browser's own `<video>` element, in a wasm build.
 web = ["dep:gpui-av-web"]
-# Draw macOS frames through Karya Labs' GPUI (spec 4.3); the app must
-# patch gpui-pre with it, as this workspace does.
-karya-gpui = ["gpui-av-avfoundation?/karya-gpui"]
 
 [dependencies]
 gpui-av.workspace = true

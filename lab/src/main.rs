@@ -347,30 +347,32 @@ fn launch(plan: Plan, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
     let unattended = !matches!(mode, Mode::Interactive { .. });
     let autoplay = matches!(mode, Mode::Interactive { autoplay: true });
-    let window = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("gpui-av lab".into()),
-                    ..TitlebarOptions::default()
-                }),
-                // GPUI holds a window it thinks is inactive to 30 fps, which
-                // drops every other frame of 60 fps video. Video in a window
-                // without focus is ordinary (and on X11 with no window
-                // manager the window is never active).
-                inactive_frame_interval: None,
-                ..WindowOptions::default()
-            },
-            // Unattended runs choose their own clips; nothing autoplays.
-            |_, cx| cx.new(|cx| LabView::new(backends, clips, settings, autoplay, cx)),
-        )
-        .expect("open the lab's window");
-    cx.activate(true);
-    if unattended && let Ok(view) = window.entity(cx) {
-        cx.spawn(async move |cx| run_unattended(view, mode, play_seconds, out, cx).await)
-            .detach();
-    }
+    let window = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("gpui-av lab".into()),
+                ..TitlebarOptions::default()
+            }),
+            // GPUI holds a window it thinks is inactive to 30 fps, which
+            // drops every other frame of 60 fps video. Video in a window
+            // without focus is ordinary (and on X11 with no window
+            // manager the window is never active).
+            inactive_frame_interval: None,
+            ..WindowOptions::default()
+        },
+        // Unattended runs choose their own clips; nothing autoplays.
+        move |_, cx| cx.new(|cx| LabView::new(backends, clips, settings, autoplay, cx)),
+    );
+    cx.spawn(async move |cx| {
+        let window = window.await.expect("open the lab's window");
+        cx.update(|cx| cx.activate(true));
+        if unattended {
+            let view = cx.update(|cx| window.entity(cx)).expect("get lab view");
+            run_unattended(view, mode, play_seconds, out, cx).await;
+        }
+    })
+    .detach();
 }
 
 fn main() {
