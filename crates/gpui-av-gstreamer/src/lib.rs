@@ -144,18 +144,22 @@ mod native {
                 }
                 _ => None,
             };
-            let info = source.path().and_then(|path| {
-                let file = std::fs::File::open(path).ok()?;
-                gpui_av_remux::mp4_video_info(&mut std::io::BufReader::new(file))
-                    .ok()
-                    .flatten()
-            });
+            let info = source
+                .path()
+                .filter(|_| !source.is_audio_only())
+                .and_then(|path| {
+                    let file = std::fs::File::open(path).ok()?;
+                    gpui_av_remux::mp4_video_info(&mut std::io::BufReader::new(file))
+                        .ok()
+                        .flatten()
+                });
             let pipeline = Pipeline::new(
                 api,
                 &uri,
                 source.headers(),
                 proxy.as_ref(),
                 info,
+                source.is_audio_only(),
                 events.clone(),
             )?;
             Ok(Box::new(GstSession::new(pipeline, proxy, events, cx)))

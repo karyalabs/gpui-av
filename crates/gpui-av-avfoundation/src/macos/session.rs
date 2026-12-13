@@ -85,7 +85,7 @@ struct SeekState {
 struct Inner {
     player: Retained<AVPlayer>,
     item: Retained<AVPlayerItem>,
-    output: Retained<AVPlayerItemVideoOutput>,
+    output: Option<Retained<AVPlayerItemVideoOutput>>,
     events: EventSink,
     /// The URL and headers, for an HTTP source.
     http: Option<HttpSource>,
@@ -127,11 +127,13 @@ struct Inner {
 }
 
 impl AvSession {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         asset: Retained<AVURLAsset>,
         loader: Option<Loader>,
         remuxed: Option<super::Local>,
         http: Option<HttpSource>,
+        audio_only: bool,
         events: EventSink,
         mtm: MainThreadMarker,
         cx: &mut App,
@@ -140,11 +142,14 @@ impl AvSession {
         // arguments of the documented types.
         let (player, item, output) = unsafe {
             let item = AVPlayerItem::playerItemWithAsset(&asset, mtm);
-            let output = AVPlayerItemVideoOutput::initWithOutputSettings(
-                AVPlayerItemVideoOutput::alloc(),
-                Some(&output_settings()),
-            );
-            item.addOutput(&output);
+            let output = (!audio_only).then(|| {
+                let output = AVPlayerItemVideoOutput::initWithOutputSettings(
+                    AVPlayerItemVideoOutput::alloc(),
+                    Some(&output_settings()),
+                );
+                item.addOutput(&output);
+                output
+            });
             let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
             player.setActionAtItemEnd(AVPlayerActionAtItemEnd::Pause);
             if loader.is_some() {
@@ -430,7 +435,7 @@ impl Inner {
     }
 
     fn on_loaded(&mut self) {
-        let mut loaded = info::read(&self.item);
+        let mut loaded = info::read(&self.item, self.output.is_none());
         // AVFoundation tells less about HLS media than about a file before
         // the first frame; the remuxer read the file itself.
         if let Some(summary) = self.remuxed.as_ref().and_then(|server| server.summary()) {
@@ -444,6 +449,10 @@ impl Inner {
                 ..Default::default()
             };
             info::fill_from(&mut loaded.info, &hint);
+        }
+        if self.output.is_none() {
+            loaded.info.has_video = false;
+            loaded.info.natural_size = None;
         }
         if let Some(codec) = &loaded.undecodable {
             self.fail(gpui_av::Error::new(
@@ -574,17 +583,17 @@ impl Inner {
     /// Takes the frame due now from the output, if there is a new one, and
     /// counts frames that were due and never shown.
     fn take_frame(&mut self) {
+        let Some(output) = &self.output else { return };
         // SAFETY: plain reads on the output; the out pointer is valid.
         let (frame, shown_at) = unsafe {
             let host_time = CVGetCurrentHostTime() as i64;
-            let item_time = self.output.itemTimeForMachAbsoluteTime(host_time);
-            if !self.output.hasNewPixelBufferForItemTime(item_time) {
+            let item_time = output.itemTimeForMachAbsoluteTime(host_time);
+            if !output.hasNewPixelBufferForItemTime(item_time) {
                 return;
             }
             let mut shown_at = kCMTimeInvalid;
-            let frame = self
-                .output
-                .copyPixelBufferForItemTime_itemTimeForDisplay(item_time, &mut shown_at);
+            let frame =
+                output.copyPixelBufferForItemTime_itemTimeForDisplay(item_time, &mut shown_at);
             (frame, info::duration(shown_at))
         };
         let Some(frame) = frame else { return };
@@ -801,7 +810,9 @@ impl Drop for AvSession {
         // SAFETY: plain AVFoundation commands on the main thread.
         unsafe {
             inner.player.pause();
-            inner.item.removeOutput(&inner.output);
+            if let Some(output) = &inner.output {
+                inner.item.removeOutput(output);
+            }
             inner.legible.detach(&inner.item);
             inner.player.replaceCurrentItemWithPlayerItem(None);
         }

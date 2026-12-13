@@ -1,6 +1,6 @@
 # gpui-av
 
-Video playback for [GPUI](https://www.gpui.rs) apps, using each platform's own
+Audio and video playback for [GPUI](https://www.gpui.rs) apps, using each platform's own
 decoders: AVFoundation on macOS, Media Foundation on Windows, GStreamer on
 Linux, and the browser on the web.
 
@@ -15,12 +15,13 @@ the roadmap (section 5.3) and the experiments behind it are in
 
 Add [`gpui-av-player`](crates/gpui-av-player/README.md) to a GPUI app
 for an embeddable view with a timeline, captions, track selection, volume
-and keyboard controls. Call `gpui_av_platform::init(cx)` once at startup.
+and keyboard controls. It uses the platform backend automatically unless
+your app has registered its own.
 
 ```rust
 // In the host constructor, keep the view as a field.
-let player = cx.new(|cx| VideoPlayer::new(source, cx));
-let view = cx.new(|cx| gpui_av_player::PlayerView::new(player.clone(), cx));
+let view = cx.new(|cx| gpui_av_player::PlayerView::from_source(source, cx));
+let player = view.read(cx).player().clone();
 
 // In render, give the player a sized parent.
 div().size_full().child(self.view.clone())
@@ -38,6 +39,25 @@ cargo run -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4"
 On a local Linux X11 display, append `--overlay` after the file path to
 try the lower-CPU [native presenter](crates/gpui-av-player/README.md#lower-cpu-use-on-a-local-x11-desktop).
 It suits a rectangular player without content drawn over the picture.
+
+## Audio only
+
+Use the compact transport for a voice message or keep just the playback
+entity for your own UI. Either option can play the soundtrack of a movie.
+
+```rust
+use gpui_av_player::{PlayerView, Source, audio_player};
+
+// With built-in controls
+let voice = cx.new(|cx| PlayerView::audio(Source::file(path), cx));
+
+// Or without a window or view
+let music = audio_player(Source::url(url), cx);
+music.update(cx, |player, _| player.play());
+```
+
+Try `cargo run -p gpui-av-player --example audio -- song.wav`.
+See [attachment integration and platform details](crates/gpui-av-player/README.md).
 
 ## Build your own controls
 

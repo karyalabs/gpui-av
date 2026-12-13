@@ -2,8 +2,8 @@ use std::any::Any;
 
 use gpui::{
     App, Bounds, ContentMask, DevicePixels, Element, ElementId, Entity, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Refineable, Size, Style,
-    StyleRefinement, Styled, Window, size,
+    InspectorElementId, LayoutId, ObjectFit, Pixels, Refineable, Size, Style, StyleRefinement,
+    Styled, Window, size,
 };
 
 use crate::{Placement, VideoPlayer};
@@ -210,7 +210,9 @@ impl Element for Video {
 /// picture.
 struct Mounted(Option<Box<dyn Any>>);
 
-impl IntoElement for Video {
+// GPUI 0.3.16 provides this implementation for every Element.
+#[cfg(not(feature = "gpui-0-3-16"))]
+impl gpui::IntoElement for Video {
     type Element = Self;
 
     fn into_element(self) -> Self::Element {

@@ -1,7 +1,7 @@
 # gpui-av-player
 
-A GPUI view for a single `gpui_av::VideoPlayer`. It fills the space its
-parent gives it. You choose the source, the backend and when to play.
+Audio and video controls for GPUI. Video fills its parent and audio uses
+only the height of the controls. You choose the source, the backend and when to play.
 Keeping your own player handle lets your app seek, select tracks and
 subscribe to errors without going through the controls.
 
@@ -20,37 +20,55 @@ You can also pass a file or URL of your own.
 
 ## Embed in a desktop app
 
-The crates are unpublished. For an existing GPUI app, pin all three
-crates to the same Git revision. This combination was tested in a
-separate Linux application with stock `gpui-pre` 0.3.12. Keep your
-app's existing GPUI platform and window setup.
+In an existing GPUI app add one dependency. The crates are unpublished.
+Keep your current GPUI platform setup. Pin the Git commit in Cargo.lock.
 
 ```toml
-[dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false }
-gpui-av = { git = "https://github.com/karyalabs/gpui-av.git", rev = "3fb8f998d3c22e1a0b8ac66ac5e6f976debf64a7" }
-gpui-av-platform = { git = "https://github.com/karyalabs/gpui-av.git", rev = "3fb8f998d3c22e1a0b8ac66ac5e6f976debf64a7" }
-gpui-av-player = { git = "https://github.com/karyalabs/gpui-av.git", rev = "3fb8f998d3c22e1a0b8ac66ac5e6f976debf64a7" }
+# For the workspace version, gpui-pre = "=0.3.12"
+gpui-av-player = { git = "https://github.com/karyalabs/gpui-av.git" }
 ```
 
-To work against a sibling checkout, replace the Git and revision fields
-on **all three** dependencies with the corresponding local paths, such
-as `gpui-av-player = { path = "../gpui-av/crates/gpui-av-player" }`.
-Mixing sources can create two distinct `VideoPlayer` types. Check for
-duplicates with `cargo tree -d`.
+For a host pinned to **gpui-pre 0.3.16** such as Matty, use this line
+instead. That snapshot implements IntoElement for every Element.
+The feature omits the corresponding implementation in gpui-av.
 
-Call `gpui_av_platform::init(cx)` once at startup. In the parent constructor,
-create the entities once and retain the view as a field.
+```toml
+gpui-av-player = { git = "https://github.com/karyalabs/gpui-av.git", features = ["gpui-0-3-16"] }
+```
+
+A separate Linux app used Matty's GPUI 0.3.16 patches and Rust 1.100.1
+to play the sample in a clipped message-sized container. Check for
+multiple versions of gpui-pre with `cargo tree -d`. Other snapshots
+between the two tested versions may have API differences.
+
+### Attachments
+
+Create one view on demand when a user opens a downloaded attachment.
+For example, use the completed local path from Matty's
+[`DownloadState::Done`](https://github.com/karyalabs/matty/blob/1a62f9c60f1132418312f9d83c6513b74ec2635f/crates/matty-sync/src/download.rs).
+Keep it in the host, outside the render method. This avoids creating
+a decoder for every message or handing chat credentials to the player.
 
 ```rust
-use gpui::{AppContext, Entity};
-use gpui_av::{Source, VideoPlayer};
-use gpui_av_player::PlayerView;
+use gpui::{App, AppContext, Entity};
+use gpui_av_player::{PlayerView, Source};
 
-let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
-let view: Entity<PlayerView> = cx.new(|cx| PlayerView::new(player.clone(), cx));
-player.update(cx, |player, _| player.play());
+fn open_attachment(path: std::path::PathBuf, voice: bool, cx: &mut App) -> Entity<PlayerView> {
+    let source = Source::file(path);
+    let view = cx.new(|cx| if voice {
+        PlayerView::audio(source, cx)
+    } else {
+        PlayerView::from_source(source, cx)
+    });
+    let player = view.read(cx).player().clone();
+    player.update(cx, |p, _| p.play());
+    view
+}
 ```
+
+The helpers respect an existing default backend. Otherwise they use
+the platform backend without modifying application globals. For a custom
+session use `PlayerView::new(existing_player, cx)`.
 
 In the parent's render method, use `div().size_full().child(self.view.clone())`.
 Set the parent's height or give it a flex allocation. Dropping the last
@@ -62,6 +80,31 @@ layout. File paths are for desktop apps. In a browser use a URL and the
 web backend, where playback may need a user gesture. The buttons cycle
 through tracks the backend reports. Use `VideoPlayer::set_subtitles` for
 sidecar files.
+
+### Standalone audio
+
+```sh
+cargo run -p gpui-av-player --example audio -- song.wav
+cargo run -p gpui-av-player --example audio -- "clips/real/Big Buck Bunny.mp4"
+```
+
+To build your own music player, keep an entity without mounting a view.
+
+```rust
+use gpui_av_player::{Source, audio_player};
+let player = audio_player(Source::file(path), cx);
+player.update(cx, |p, _| p.play());
+```
+
+Use `pause()`, `seek(Duration)`, `position()` and `state()` on that entity.
+For a custom backend, `Source::audio_only()` carries the same request.
+The compact view omits picture, captions and fullscreen. GStreamer
+disables video and text, skips video/image decoders and uses no frame
+appsink. Windows requests Media Foundation audio-only mode. macOS
+omits the AVFoundation video output. Browsers use an HTML audio element.
+System players control internal decoding. Mixed files may still require
+reading and demultiplexing the entire file. This uses the same installed
+media runtime as video playback.
 
 ## Lower CPU use on a local X11 desktop
 

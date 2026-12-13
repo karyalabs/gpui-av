@@ -81,6 +81,7 @@ pub enum PlayerEvent {
 /// # }
 /// ```
 pub struct VideoPlayer {
+    audio_only: bool,
     backend_name: &'static str,
     presenter: &'static str,
     /// The session's last stats, kept for after a failure drops it.
@@ -100,6 +101,11 @@ pub struct VideoPlayer {
 }
 
 impl VideoPlayer {
+    /// True if the host requested audio only, including during loading or failure.
+    pub fn is_audio_only(&self) -> bool {
+        self.audio_only
+    }
+
     /// Opens `source` with the default backend (see
     /// [`set_default_backend`](crate::set_default_backend)). With no default
     /// set, the player fails at once, as described on
@@ -108,6 +114,7 @@ impl VideoPlayer {
         match default_backend(cx) {
             Some(backend) => Self::with_backend(source, backend, cx),
             None => Self::failed(
+                source.is_audio_only(),
                 "none",
                 "none",
                 Error::new(
@@ -129,9 +136,10 @@ impl VideoPlayer {
     pub fn with_backend(source: Source, backend: Rc<dyn Backend>, cx: &mut Context<Self>) -> Self {
         let (name, presenter) = (backend.name(), backend.presenter());
         let (sink, events) = EventSink::channel();
+        let audio_only = source.is_audio_only();
         let session = match backend.open(source, sink, cx) {
             Ok(session) => session,
-            Err(error) => return Self::failed(name, presenter, error, cx),
+            Err(error) => return Self::failed(audio_only, name, presenter, error, cx),
         };
         let pump = cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
@@ -142,6 +150,7 @@ impl VideoPlayer {
             }
         });
         Self {
+            audio_only,
             backend_name: name,
             presenter,
             final_stats: Stats::default(),
@@ -158,6 +167,7 @@ impl VideoPlayer {
     }
 
     fn failed(
+        audio_only: bool,
         backend_name: &'static str,
         presenter: &'static str,
         error: Error,
@@ -173,6 +183,7 @@ impl VideoPlayer {
             .ok();
         });
         Self {
+            audio_only,
             backend_name,
             presenter,
             final_stats: Stats::default(),

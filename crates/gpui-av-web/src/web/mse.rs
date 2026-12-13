@@ -64,7 +64,7 @@ impl Drop for Feeding {
 /// Fetches the start of the file and, if it is Matroska or WebM, starts
 /// feeding `video` through a `MediaSource`. Later failures go to `fail`.
 pub(crate) async fn start(
-    video: web_sys::HtmlVideoElement,
+    video: web_sys::HtmlMediaElement,
     remote: Remote,
     fail: impl Fn(Error) + 'static,
 ) -> Result<Outcome, Error> {
@@ -160,7 +160,7 @@ fn remux_error(error: gpui_av_remux::RemuxError) -> Error {
 }
 
 struct Feeder {
-    video: web_sys::HtmlVideoElement,
+    video: web_sys::HtmlMediaElement,
     source: web_sys::MediaSource,
     buffer: web_sys::SourceBuffer,
     remuxer: Remuxer<SparseReader>,
@@ -275,7 +275,7 @@ impl Feeder {
 }
 
 /// The end of the buffered range the playhead is in.
-fn buffered_end(video: &web_sys::HtmlVideoElement, now: f64) -> Option<f64> {
+fn buffered_end(video: &web_sys::HtmlMediaElement, now: f64) -> Option<f64> {
     let ranges = video.buffered();
     (0..ranges.length()).find_map(|index| {
         let start = ranges.start(index).ok()?;

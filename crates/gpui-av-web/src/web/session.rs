@@ -1,4 +1,4 @@
-//! One media, played by one `<video>` element.
+//! Playback through an HTML audio or video element.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -57,7 +57,7 @@ pub(crate) struct WebSession {
 
 /// What the session, its event listeners and its overlay guard share.
 struct Shared {
-    video: web_sys::HtmlVideoElement,
+    video: web_sys::HtmlMediaElement,
     events: EventSink,
     /// The URL the element loads: what a probe asks for after an error.
     url: String,
@@ -130,6 +130,7 @@ impl WebSession {
         headers: &[(String, String)],
         proxy: Option<Rc<Proxy>>,
         remux_always: bool,
+        audio_only: bool,
         events: EventSink,
     ) -> Result<Self, JsValue> {
         let window = web_sys::window().ok_or("no window")?;
@@ -137,7 +138,9 @@ impl WebSession {
         let page = window.location().href()?;
         let url = web_sys::Url::new_with_base(url, &page)?;
 
-        let video: web_sys::HtmlVideoElement = document.create_element("video")?.dyn_into()?;
+        let video: web_sys::HtmlMediaElement = document
+            .create_element(if audio_only { "audio" } else { "video" })?
+            .dyn_into()?;
         // Without this, iOS plays in its own full-screen player.
         video.set_attribute("playsinline", "")?;
         video.set_preload("auto");
@@ -287,8 +290,13 @@ impl Shared {
             .map(Duration::from_secs_f64);
         // The size as shown: the browser has applied the rotation tag and
         // the pixel aspect ratio, and does not say what they were.
-        let (width, height) = (self.video.video_width(), self.video.video_height());
-        let natural_size = (width > 0 && height > 0).then(|| size(width, height));
+        let natural_size = self
+            .video
+            .dyn_ref::<web_sys::HtmlVideoElement>()
+            .and_then(|video| {
+                let (width, height) = (video.video_width(), video.video_height());
+                (width > 0 && height > 0).then(|| size(width, height))
+            });
         let has_video = natural_size.is_some();
         let (tracks, audio_track) = tracks::read(&self.video);
         let text_track = tracks::apply_text(&self.video, self.text_on.get());
@@ -658,7 +666,10 @@ impl Session for WebSession {
     fn stats(&self) -> Stats {
         // The browser's own counters. Drift is the browser's to keep and it
         // does not report it.
-        let quality = self.shared.video.get_video_playback_quality();
+        let Some(video) = self.shared.video.dyn_ref::<web_sys::HtmlVideoElement>() else {
+            return Stats::new(0, 0);
+        };
+        let quality = video.get_video_playback_quality();
         let dropped = quality.dropped_video_frames();
         let presented = quality.total_video_frames().saturating_sub(dropped);
         Stats::new(u64::from(presented), u64::from(dropped))

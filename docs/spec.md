@@ -538,8 +538,9 @@ keeps its own GPUI.
 (October 2025). `gpui-pre` is a weekly republish of Zed's GPUI crates by
 huacnlee (Longbridge, author of gpui-component), named `gpui-pre`,
 `gpui-pre-apple` (Metal renderer), `gpui-pre-wgpu`, `gpui-pre-macos` and
-so on; 0.3.12 is Zed at `d2a4fb6`. gpui-av, gpuicn, Matty and gpui-kit
-(gpui-base, gpui-component) all build on it.
+so on. The workspace locks 0.3.12 (Zed at `d2a4fb6`). A separate Linux
+consumer tested Matty's patched 0.3.16 with the `gpui-0-3-16` feature.
+The later snapshot provides a blanket IntoElement implementation.
 
 **Shape.**
 
@@ -639,6 +640,24 @@ libav H.264 decoding to one thread for known local SD MP4s. In four
 pairs on software Vulkan, median process CPU fell from 91.1% to 61.1%
 of one core and RSS from 195.5 to 185.8 MiB. Median drops rose from
 1 to 3.5 per ten seconds. Larger and unknown sizes keep decoder defaults.
+
+### Audio-only playback and attachment lifecycle
+
+`Source::audio_only()` requests sound without a picture. The same
+transport handles playback state, seeking, looping and volume.
+`gpui-av-player` exposes `audio_player` without a view, `PlayerView::audio`
+with compact controls and `PlayerView::from_source` for attachments.
+Each respects the application's backend override and otherwise constructs
+a platform backend. Hosts create the active player on demand and release
+the last entity when the attachment closes.
+
+GStreamer stops autoplugging before video and image decoders. Media
+Foundation uses its audio-only flag, AVFoundation skips its video output
+and the web backend uses HTML audio. For a real Linux playback and seek
+test, set `GPUI_AV_CLIP` to an absolute audio or movie path and run
+`cargo test -p gpui-av-player audio_plays_and_seeks -- --ignored`.
+Use `GST_DEBUG=GST_ELEMENT_FACTORY:4` with `--nocapture` to inspect the
+decoder list.
 
 ## 5. Experiments
 

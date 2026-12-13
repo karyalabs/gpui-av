@@ -11,13 +11,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+gpui-0-3-16 = ["gpui-av/gpui-0-3-16"]
+
 [dependencies]
 gpui.workspace = true
 gpui-av.workspace = true
+gpui-av-platform = { workspace = true, features = ["avfoundation", "mediafoundation", "gstreamer", "web"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-gpui-av-platform = { workspace = true, features = ["avfoundation", "mediafoundation", "gstreamer"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui-platform = { workspace = true, features = ["x11", "wayland"] }

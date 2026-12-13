@@ -23,8 +23,8 @@ use windows::Win32::Media::MediaFoundation::{
     CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFGetService, IMFMediaEngine,
     IMFMediaEngineClassFactory, IMFMediaEngineEx, IMFMediaEngineNotify, IMFMediaEngineNotify_Impl,
     IMFTimedText, IMFTimedTextCue, IMFTimedTextNotify, IMFTimedTextNotify_Impl, IMFTimedTextTrack,
-    MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_ERR_ABORTED, MF_MEDIA_ENGINE_ERR_DECODE,
-    MF_MEDIA_ENGINE_ERR_ENCRYPTED, MF_MEDIA_ENGINE_ERR_NETWORK,
+    MF_MEDIA_ENGINE_AUDIOONLY, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_ERR_ABORTED,
+    MF_MEDIA_ENGINE_ERR_DECODE, MF_MEDIA_ENGINE_ERR_ENCRYPTED, MF_MEDIA_ENGINE_ERR_NETWORK,
     MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED, MF_MEDIA_ENGINE_EVENT_CANPLAY,
     MF_MEDIA_ENGINE_EVENT_DURATIONCHANGE, MF_MEDIA_ENGINE_EVENT_ENDED, MF_MEDIA_ENGINE_EVENT_ERROR,
     MF_MEDIA_ENGINE_EVENT_FORMATCHANGE, MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA,
@@ -127,9 +127,17 @@ impl Backend for MediaFoundationBackend {
             }
         };
         startup().map_err(|error| Error::new(ErrorKind::Unsupported, error.clone()))?;
-        MfSession::open(&url, ranges, proxy, file, events, cx)
-            .map(|session| Box::new(session) as Box<dyn Session>)
-            .map_err(|error| Error::new(ErrorKind::Other, format!("media engine: {error}")))
+        MfSession::open(
+            &url,
+            ranges,
+            proxy,
+            file,
+            source.is_audio_only(),
+            events,
+            cx,
+        )
+        .map(|session| Box::new(session) as Box<dyn Session>)
+        .map_err(|error| Error::new(ErrorKind::Other, format!("media engine: {error}")))
     }
 }
 
@@ -354,6 +362,7 @@ impl MfSession {
         ranges: Option<UrlRanges>,
         proxy: Option<gpui_av_remux::HlsProxy>,
         file: Option<std::path::PathBuf>,
+        audio_only: bool,
         sink: EventSink,
         cx: &mut App,
     ) -> windows::core::Result<Self> {
@@ -368,13 +377,18 @@ impl MfSession {
             let attributes = attributes.ok_or_else(windows::core::Error::empty)?;
             let notify: IMFMediaEngineNotify = Notify { sender }.into();
             attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify)?;
-            // With no window or DirectComposition visual, the engine runs as
-            // a frame server: we pull each frame in this format.
-            attributes.SetUINT32(
-                &MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT,
-                DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32,
-            )?;
-            let engine: IMFMediaEngine = factory.CreateInstance(0, &attributes)?;
+            let flags = if audio_only {
+                MF_MEDIA_ENGINE_AUDIOONLY.0 as u32
+            } else {
+                // With no window or DirectComposition visual, the engine runs as
+                // a frame server: we pull each frame in this format.
+                attributes.SetUINT32(
+                    &MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT,
+                    DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32,
+                )?;
+                0
+            };
+            let engine: IMFMediaEngine = factory.CreateInstance(flags, &attributes)?;
             let wic: IWICImagingFactory =
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             (engine, wic)

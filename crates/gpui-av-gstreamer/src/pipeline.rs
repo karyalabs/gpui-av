@@ -163,7 +163,7 @@ pub(crate) struct Pipeline {
     api: &'static Api,
     playbin: *mut c_void,
     bus: *mut c_void,
-    sink: Object,
+    sink: Option<Object>,
     pub shared: Arc<Shared>,
     source_setup: Option<Arc<SourceSetup>>,
     /// A local file: all of it is there to play.
@@ -192,6 +192,7 @@ impl Pipeline {
         headers: &[(String, String)],
         proxy: Option<&gpui_av_remux::HlsProxy>,
         video: Option<gpui_av_remux::Mp4VideoInfo>,
+        audio_only: bool,
         events: gpui_av::EventSink,
     ) -> Result<Self, Error> {
         let (uri, headers) = match proxy {
@@ -236,43 +237,74 @@ impl Pipeline {
                 );
             }
 
-            let mut error = ptr::null_mut();
-            // capssetter is in plugins-good; without it, the decoder's
-            // colorimetry stands.
-            let mut colour = None;
-            let bin = colorimetry
-                .and_then(|colorimetry| {
-                    let description = c_string(&format!(
+            let (sink, colour) = if audio_only {
+                // playbin otherwise probes display devices to discover what
+                // compressed formats they accept, even with VIDEO disabled.
+                let discard = (gst.gst_element_factory_make)(c"fakesink".as_ptr(), ptr::null());
+                if discard.is_null() {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "GStreamer has no fakesink",
+                    ));
+                }
+                (gobject.g_object_set)(
+                    playbin,
+                    c"video-sink".as_ptr(),
+                    discard,
+                    ptr::null::<c_void>(),
+                );
+                (gobject.g_signal_connect_data)(
+                    playbin,
+                    c"element-setup".as_ptr(),
+                    configure_audio_only as *mut c_void,
+                    ptr::null_mut(),
+                    None,
+                    0,
+                );
+                (None, None)
+            } else {
+                let mut error = ptr::null_mut();
+                // capssetter is in plugins-good; without it, the decoder's
+                // colorimetry stands.
+                let mut colour = None;
+                let bin = colorimetry
+                    .and_then(|colorimetry| {
+                        let description = c_string(&format!(
                         "capssetter caps=\"video/x-raw,colorimetry=(string){colorimetry}\" ! {}",
                         video_sink(api)
                     ))
                     .ok()?;
-                    let mut ignored = ptr::null_mut();
-                    let bin =
-                        (gst.gst_parse_bin_from_description)(description.as_ptr(), 1, &mut ignored);
-                    ffi::take_error(&api.glib, ignored);
-                    colour = (!bin.is_null()).then(|| parse_colorimetry(colorimetry));
-                    (!bin.is_null()).then_some(bin)
-                })
-                .unwrap_or(ptr::null_mut());
-            let bin = if bin.is_null() {
-                let description = c_string(video_sink(api))?;
-                (gst.gst_parse_bin_from_description)(description.as_ptr(), 1, &mut error)
-            } else {
-                bin
+                        let mut ignored = ptr::null_mut();
+                        let bin = (gst.gst_parse_bin_from_description)(
+                            description.as_ptr(),
+                            1,
+                            &mut ignored,
+                        );
+                        ffi::take_error(&api.glib, ignored);
+                        colour = (!bin.is_null()).then(|| parse_colorimetry(colorimetry));
+                        (!bin.is_null()).then_some(bin)
+                    })
+                    .unwrap_or(ptr::null_mut());
+                let bin = if bin.is_null() {
+                    let description = c_string(video_sink(api))?;
+                    (gst.gst_parse_bin_from_description)(description.as_ptr(), 1, &mut error)
+                } else {
+                    bin
+                };
+                if bin.is_null() {
+                    let message = ffi::take_error(&api.glib, error)
+                        .map(|(_, _, message)| message)
+                        .unwrap_or_default();
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        format!("GStreamer cannot build the video branch: {message}"),
+                    ));
+                }
+                let sink = Object((gst.gst_bin_get_by_name)(bin, c"sink".as_ptr()));
+                // Takes the bin's floating reference.
+                (gobject.g_object_set)(playbin, c"video-sink".as_ptr(), bin, ptr::null::<c_void>());
+                (Some(sink), colour)
             };
-            if bin.is_null() {
-                let message = ffi::take_error(&api.glib, error)
-                    .map(|(_, _, message)| message)
-                    .unwrap_or_default();
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
-                    format!("GStreamer cannot build the video branch: {message}"),
-                ));
-            }
-            let sink = Object((gst.gst_bin_get_by_name)(bin, c"sink".as_ptr()));
-            // Takes the bin's floating reference.
-            (gobject.g_object_set)(playbin, c"video-sink".as_ptr(), bin, ptr::null::<c_void>());
             let mut flags: c_uint = 0;
             (gobject.g_object_get)(
                 playbin,
@@ -285,10 +317,18 @@ impl Pipeline {
                 c"flags".as_ptr(),
                 // Text goes to our own sink (below), never burned into
                 // the picture; the session shows it only once chosen.
-                flags | ffi::GST_PLAY_FLAG_NATIVE_VIDEO | ffi::GST_PLAY_FLAG_TEXT,
+                if audio_only {
+                    flags & !(ffi::GST_PLAY_FLAG_VIDEO | ffi::GST_PLAY_FLAG_TEXT)
+                } else {
+                    flags | ffi::GST_PLAY_FLAG_NATIVE_VIDEO | ffi::GST_PLAY_FLAG_TEXT
+                },
                 ptr::null::<c_void>(),
             );
-            let text_sink = (gst.gst_element_factory_make)(c"appsink".as_ptr(), ptr::null());
+            let text_sink = if audio_only {
+                ptr::null_mut()
+            } else {
+                (gst.gst_element_factory_make)(c"appsink".as_ptr(), ptr::null())
+            };
             let text_sink = (!text_sink.is_null()).then(|| {
                 let text_sink = Object((gst.gst_object_ref_sink)(text_sink));
                 // Keep only the latest few cues if nobody reads them.
@@ -342,18 +382,20 @@ impl Pipeline {
                 last_pts: AtomicU64::new(0),
                 video_ended: AtomicBool::new(false),
             });
-            let callbacks = ffi::GstAppSinkCallbacks {
-                eos: Some(on_eos),
-                new_preroll: Some(on_preroll),
-                new_sample: Some(on_sample),
-                reserved: [ptr::null_mut(); 4],
-            };
-            (api.app.gst_app_sink_set_callbacks)(
-                sink.0,
-                &callbacks,
-                Arc::into_raw(shared.clone()) as *mut c_void,
-                Some(release_shared),
-            );
+            if let Some(sink) = &sink {
+                let callbacks = ffi::GstAppSinkCallbacks {
+                    eos: Some(on_eos),
+                    new_preroll: Some(on_preroll),
+                    new_sample: Some(on_sample),
+                    reserved: [ptr::null_mut(); 4],
+                };
+                (api.app.gst_app_sink_set_callbacks)(
+                    sink.0,
+                    &callbacks,
+                    Arc::into_raw(shared.clone()) as *mut c_void,
+                    Some(release_shared),
+                );
+            }
 
             let bus = (gst.gst_element_get_bus)(playbin);
             std::mem::forget(playbin_ref);
@@ -516,7 +558,11 @@ impl Pipeline {
     }
 
     pub fn video_streams(&self) -> i32 {
-        self.int_property(c"n-video")
+        if self.sink.is_some() {
+            self.int_property(c"n-video")
+        } else {
+            0
+        }
     }
 
     pub fn audio_streams(&self) -> i32 {
@@ -543,6 +589,9 @@ impl Pipeline {
             (TrackKind::Audio, c"n-audio", c"get-audio-tags"),
             (TrackKind::Text, c"n-text", c"get-text-tags"),
         ] {
+            if kind == TrackKind::Text && self.sink.is_none() {
+                continue;
+            }
             for index in 0..self.int_property(count).max(0) {
                 let mut track = Track::new(kind, index as usize);
                 let mut list: *mut c_void = ptr::null_mut();
@@ -657,7 +706,7 @@ impl Pipeline {
     pub fn display_size(&self) -> Option<(u32, u32)> {
         // SAFETY: a valid element; the pad and caps references are ours.
         unsafe {
-            let caps = self.pad_caps(self.sink.0, c"sink")?;
+            let caps = self.pad_caps(self.sink.as_ref()?.0, c"sink")?;
             self.caps_size(caps.raw)
         }
     }
@@ -838,7 +887,7 @@ impl Pipeline {
                 ffi::GST_MESSAGE_ASYNC_DONE if source == self.playbin => Event::AsyncDone,
                 ffi::GST_MESSAGE_DURATION_CHANGED => Event::DurationChanged,
                 ffi::GST_MESSAGE_CLOCK_LOST => Event::ClockLost,
-                ffi::GST_MESSAGE_QOS if source == self.sink.0 => {
+                ffi::GST_MESSAGE_QOS if self.sink.as_ref().is_some_and(|s| source == s.0) => {
                     let (mut format, mut processed, mut dropped) = (0, 0u64, 0u64);
                     (gst.gst_message_parse_qos_stats)(
                         raw,
@@ -873,7 +922,7 @@ impl Pipeline {
                     }
                     Event::MissingPlugin {
                         name,
-                        essential: missing_is_essential(&described),
+                        essential: missing_is_essential(&described, self.sink.is_some()),
                     }
                 }
                 _ => Event::Other,
@@ -942,14 +991,14 @@ pub(crate) fn parse_orientation(tag: &str) -> Rotation {
 /// Whether a `missing-plugin` message, as text, is for a decoder of the
 /// picture or the sound (playbin then plays the rest without it, silently),
 /// not for subtitles or anything else.
-pub(crate) fn missing_is_essential(described: &str) -> bool {
+pub(crate) fn missing_is_essential(described: &str, want_video: bool) -> bool {
     described.contains("type=(string)decoder")
         && described
             .split_once("detail=(GstCaps)")
             .is_some_and(|(_, caps)| {
                 // Quoted when the caps hold a comma.
                 let caps = caps.trim_start_matches('"');
-                caps.starts_with("video/") || caps.starts_with("audio/")
+                (want_video && caps.starts_with("video/")) || caps.starts_with("audio/")
             })
 }
 
@@ -1032,6 +1081,56 @@ pub(crate) fn parse_colorimetry(text: &str) -> ColorInfo {
 fn small_avc(info: gpui_av_remux::Mp4VideoInfo) -> bool {
     let pixels = u32::from(info.width) * u32::from(info.height);
     matches!(&info.format, b"avc1" | b"avc3") && (1..=720 * 576).contains(&pixels)
+}
+
+// Stop decodebin at compressed video caps. The disabled playbin
+// video branch can discard the resulting stream without decoding it.
+unsafe extern "C" fn configure_audio_only(_: *mut c_void, element: *mut c_void, _: *mut c_void) {
+    let Ok(api) = ffi::api() else { return };
+    // SAFETY: the signal belongs to the live decodebin, with no user data.
+    unsafe {
+        let name = (api.gobject.g_type_name_from_instance)(element);
+        if ffi::string(name).as_deref() == Some("GstDecodeBin") {
+            (api.gobject.g_signal_connect_data)(
+                element,
+                c"autoplug-select".as_ptr(),
+                continue_audio as *mut c_void,
+                ptr::null_mut(),
+                None,
+                0,
+            );
+        }
+    }
+}
+
+unsafe extern "C" fn continue_audio(
+    _: *mut c_void,
+    _: *mut c_void,
+    _: *const c_void,
+    factory: *mut c_void,
+    _: *mut c_void,
+) -> c_int {
+    // GstAutoplugSelectResult. Expose the compressed pad to playbin
+    // instead of constructing its decoder. Demuxers still run normally.
+    const TRY: c_int = 0;
+    const EXPOSE: c_int = 1;
+    let Ok(api) = ffi::api() else { return TRY };
+    // SAFETY: decodebin owns the candidate factory and its metadata
+    // for the duration of this callback.
+    let class = unsafe {
+        ffi::string((api.gst.gst_element_factory_get_metadata)(
+            factory,
+            c"klass".as_ptr(),
+        ))
+    }
+    .unwrap_or_default();
+    if class.split('/').any(|s| s == "Decoder")
+        && class.split('/').any(|s| matches!(s, "Video" | "Image"))
+    {
+        EXPOSE
+    } else {
+        TRY
+    }
 }
 
 unsafe extern "C" fn configure_small_avc(
@@ -1570,13 +1669,15 @@ mod tests {
     #[test]
     fn a_missing_picture_or_sound_decoder_is_essential() {
         let av1 = r#"missing-plugin, type=(string)decoder, detail=(GstCaps)"video/x-av1\,\ interlace-mode\=\(string\)progressive", name=(string)"AV1\ decoder";"#;
-        assert!(super::missing_is_essential(av1));
+        assert!(super::missing_is_essential(av1, true));
         let opus = r#"missing-plugin, type=(string)decoder, detail=(GstCaps)"audio/x-opus", name=(string)"Opus\ decoder";"#;
-        assert!(super::missing_is_essential(opus));
+        assert!(super::missing_is_essential(opus, true));
+        assert!(super::missing_is_essential(opus, false));
+        assert!(!super::missing_is_essential(av1, false));
         let bare = r#"missing-plugin, type=(string)decoder, detail=(GstCaps)video/x-av1, name=(string)"AV1\ decoder";"#;
-        assert!(super::missing_is_essential(bare));
+        assert!(super::missing_is_essential(bare, true));
         let subtitles = r#"missing-plugin, type=(string)decoder, detail=(GstCaps)"application/x-ssa", name=(string)"SSA\ decoder";"#;
-        assert!(!super::missing_is_essential(subtitles));
+        assert!(!super::missing_is_essential(subtitles, true));
     }
 
     use super::*;

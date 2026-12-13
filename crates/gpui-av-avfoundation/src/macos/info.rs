@@ -49,7 +49,7 @@ pub(crate) fn duration(time: CMTime) -> Option<Duration> {
 
 /// Reads the media's properties. Call once the item is ready to play, when
 /// AVFoundation has loaded the tracks, so nothing here blocks.
-pub(crate) fn read(item: &AVPlayerItem) -> Loaded {
+pub(crate) fn read(item: &AVPlayerItem, audio_only: bool) -> Loaded {
     // SAFETY: plain property reads on a live item and its asset.
     let (item_duration, mut tracks) = unsafe { (item.duration(), item.asset().tracks()) };
     if tracks.is_empty() {
@@ -77,7 +77,7 @@ pub(crate) fn read(item: &AVPlayerItem) -> Loaded {
     for track in tracks.iter() {
         // SAFETY: property reads on a loaded track.
         let (media_type, enabled) = unsafe { (track.mediaType(), track.isEnabled()) };
-        if !enabled {
+        if !enabled || (audio_only && !audio.is_some_and(|audio| *media_type == *audio)) {
             continue;
         }
         // SAFETY: a property read on a loaded track.
