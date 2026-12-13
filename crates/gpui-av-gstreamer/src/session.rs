@@ -409,16 +409,21 @@ impl Inner {
             // The preroll frame again, as the first sample.
             return;
         }
+        let pts = frame.pts;
+        let Some(picture) = frame.into_picture(&self.pipeline.shared) else {
+            self.replaced += 1;
+            return;
+        };
         self.presented += 1;
         if self.wants_play
             && self.seeking.is_none()
             && self.drift_from.is_none_or(|from| Instant::now() >= from)
-            && let (Some(pts), Some(position)) = (frame.pts, self.pipeline.position())
+            && let (Some(pts), Some(position)) = (pts, self.pipeline.position())
         {
             let drift = position.abs_diff(pts);
             self.max_drift = Some(self.max_drift.unwrap_or_default().max(drift));
         }
-        self.shown = Some((frame.pts, frame.picture));
+        self.shown = Some((pts, picture));
     }
 
     fn retire(&mut self, window: &mut Window) {
@@ -430,21 +435,31 @@ impl Inner {
     }
 }
 
-#[cfg(target_os = "linux")]
 struct Mount(std::rc::Weak<RefCell<Inner>>);
 
-#[cfg(target_os = "linux")]
 impl Drop for Mount {
     fn drop(&mut self) {
         if let Some(inner) = self.0.upgrade() {
-            inner.borrow_mut().overlay = None;
+            let inner = &mut *inner.borrow_mut();
+            let last = inner.pipeline.shared.mounts.fetch_sub(1, Ordering::Relaxed) == 1;
+            if last {
+                #[cfg(target_os = "linux")]
+                {
+                    inner.overlay = None;
+                }
+            }
         }
     }
 }
 
 impl Session for GstSession {
-    #[cfg(target_os = "linux")]
     fn mount(&mut self) -> Option<Box<dyn std::any::Any>> {
+        self.inner
+            .borrow()
+            .pipeline
+            .shared
+            .mounts
+            .fetch_add(1, Ordering::Relaxed);
         Some(Box::new(Mount(Rc::downgrade(&self.inner))))
     }
 
@@ -573,11 +588,11 @@ impl Session for GstSession {
     }
 
     fn text(&self) -> Option<SharedString> {
-        let position = self.position();
         let inner = self.inner.borrow();
         if !inner.text_on {
             return None;
         }
+        let position = self.position();
         let (text, start, end) = inner.cue.as_ref()?;
         let started = start.is_none_or(|start| start <= position);
         let ended = end.is_some_and(|end| position >= end);

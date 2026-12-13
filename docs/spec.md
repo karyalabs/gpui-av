@@ -7,6 +7,57 @@ record; change it in the same pull request as the work that changes the plan.
 The name says what it is: audio and video for GPUI. (Zed's own `gpui-media`
 crate is unrelated macOS bindings.)
 
+## Delivery order (December 2026)
+
+**Goal.** Minimize the cost of each active and paused session. Deliver the
+source cadence with all controls on stock GPUI below 30% of one CPU core,
+with less process memory than the paired baseline. No overlay, frame
+skipping, smaller picture or silent removal of features to pass. Publish
+separate software and physical GPU results. A windowless result only
+describes a player without a mounted video element.
+
+Work in this order. Close an item with linked measurements or tests.
+
+1. [x] Separate the decoder from the window in the lab. Record playback,
+   startup to Playing, paused CPU, seek completion and post-release RSS.
+   [E11](../experiments/e11-backend/README.md) also tests returning to
+   a paused video after seeking with the view removed.
+2. [ ] Replace periodic work with notifications where measured. Compare
+   idle, audio-only and playing sessions, wake on seeks and errors,
+   preserve timed captions and verify teardown over 100 reopen cycles.
+   Check memory plateaus after warmup and count open descriptors.
+3. [ ] Profile visible decode, color conversion, copies, GPUI upload and
+   composition separately. Compare native YUV, packed uploads and shared
+   GPU buffers on the same device. Require frame parity, lower CPU and
+   lower RSS across repeated paired runs before changing the default.
+   [E9](../experiments/e9-renderer/README.md) covers competing designs.
+   [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
+   patch optional. Propose a minimal upstream GPUI change if it wins.
+4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
+   device loss. Log the negotiated format, memory type and fallback reason.
+   Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
+   Check PQ/HLG on an HDR screen, SDR tone mapping, UI white and moving
+   between displays. Metadata detection alone does not qualify as HDR.
+5. [ ] Run audio-only, captions, alternate tracks, seeking, looping,
+   authenticated streaming, cancellation, bad input and offline recovery
+   through each available backend. Include real audio output, first paint,
+   p95 seek-to-picture and sync after seek. Publish failures by platform.
+6. [ ] Redesign the shared controls. Keep the picture unobstructed, with
+   a thin seek rail, buffered range, clear play target, aligned elapsed
+   and remaining time, and secondary actions in overflow at narrow widths.
+   Audio gets a single compact transport with no video canvas. Validate
+   320/480/800 px, keyboard focus, screen reader labels, contrast, seek
+   preview, loading and recovery. Compare idle redraws and full playback
+   against the same-size blank panel. Avoid per-frame UI animations.
+7. [ ] **Matty last.** Exercise the shipped attachment API in a scrolling
+   message list, check cancellation and credential boundaries on redirects,
+   and verify resources return to baseline as rows leave the window.
+
+Design credit for prioritizing transport controls by available width goes
+to Alexey Novikov and 2dubs LLC's [Plays controls](https://github.com/velocityzen/Plays/blob/0a72bc7ea5dd6682c520c80a6910985dabf51173/src/block/controls_view.rs#L85-L154)
+([MIT](https://github.com/velocityzen/Plays/blob/0a72bc7ea5dd6682c520c80a6910985dabf51173/LICENSE),
+Copyright (c) 2026 2dubs LLC). No code or artwork copied.
+
 ## 0. Start here
 
 **Where things stand (2026-11-15).** The proof of concept (section 5.2) is

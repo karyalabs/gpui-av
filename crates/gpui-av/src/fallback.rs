@@ -81,6 +81,7 @@ impl Backend for Fallback {
             held_info: None,
             refusals: Vec::new(),
             wanted: Wanted::default(),
+            mounts: 0,
             mounted: None,
         }));
         match Chain::open_next(&chain, cx) {
@@ -126,9 +127,9 @@ struct Chain {
     /// Why each backend passed so far said no, for the final error.
     refusals: Vec<String>,
     wanted: Wanted,
-    /// `Some` while the element shows the picture, holding what the current
-    /// session returned from `mount`.
-    mounted: Option<Option<Box<dyn Any>>>,
+    /// Share the current session's guard until the last view disappears.
+    mounted: Option<Box<dyn Any>>,
+    mounts: usize,
 }
 
 impl Chain {
@@ -139,9 +140,7 @@ impl Chain {
             let (backend, source, attempt) = {
                 let mut this = chain.borrow_mut();
                 // The session passed over goes first, with what it mounted.
-                if let Some(mounted) = &mut this.mounted {
-                    mounted.take();
-                }
+                this.mounted = None;
                 this.current = None;
                 let Some(backend) = this.backends.get(this.next).cloned() else {
                     return Some(this.final_error());
@@ -155,8 +154,8 @@ impl Chain {
                 Ok(mut session) => {
                     let mut this = chain.borrow_mut();
                     this.wanted.replay(session.as_mut());
-                    if this.mounted.is_some() {
-                        this.mounted = Some(session.mount());
+                    if this.mounts != 0 {
+                        this.mounted = session.mount();
                     }
                     this.current = Some(Current {
                         name: backend.name(),
@@ -296,7 +295,10 @@ impl Drop for MountGuard {
         if let Some(chain) = self.0.upgrade()
             && let Ok(mut chain) = chain.try_borrow_mut()
         {
-            chain.mounted = None;
+            chain.mounts -= 1;
+            if chain.mounts == 0 {
+                chain.mounted = None;
+            }
         }
     }
 }
@@ -396,11 +398,14 @@ impl Session for FallbackSession {
 
     fn mount(&mut self) -> Option<Box<dyn Any>> {
         let mut chain = self.chain.borrow_mut();
-        let inner = chain
-            .current
-            .as_mut()
-            .and_then(|current| current.session.mount());
-        chain.mounted = Some(inner);
+        chain.mounts += 1;
+        if chain.mounts == 1 {
+            let inner = chain
+                .current
+                .as_mut()
+                .and_then(|current| current.session.mount());
+            chain.mounted = inner;
+        }
         Some(Box::new(MountGuard(Rc::downgrade(&self.chain))))
     }
 
