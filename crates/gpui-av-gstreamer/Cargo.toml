@@ -27,3 +27,6 @@ gpui.workspace = true
 image.workspace = true
 smallvec.workspace = true
 libloading.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
