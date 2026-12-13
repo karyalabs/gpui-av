@@ -844,6 +844,29 @@ impl Pipeline {
         }
     }
 
+    /// Watch readiness only. GStreamer owns the descriptor and drains
+    /// notifications itself in gst_bus_pop. Never read or change its flags.
+    #[cfg(target_os = "linux")]
+    pub fn bus_signal(&self) -> Option<async_io::Async<std::os::fd::OwnedFd>> {
+        use std::os::fd::BorrowedFd;
+        let api = self.api.bus_poll.as_ref()?;
+        let mut signal = ffi::GPollFD {
+            fd: -1,
+            events: 0,
+            revents: 0,
+        };
+        // SAFETY: the pipeline retains its bus for the duration of this call.
+        unsafe { (api.gst_bus_get_pollfd)(self.bus, &mut signal) };
+        if signal.fd < 0 {
+            return None;
+        }
+        // SAFETY: the bus outlives this borrow. The watcher owns a duplicate.
+        let fd = unsafe { BorrowedFd::borrow_raw(signal.fd) }
+            .try_clone_to_owned()
+            .ok()?;
+        async_io::Async::new_nonblocking(fd).ok()
+    }
+
     /// The next message on the bus, if any.
     pub fn pop(&self) -> Option<Message<'static>> {
         // SAFETY: a valid bus; the message reference is ours.

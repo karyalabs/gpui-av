@@ -331,6 +331,19 @@ library!(GstColour {
     gst_video_colorimetry_to_string: unsafe extern "C" fn(*const GstVideoColorimetry) -> *mut c_char,
 });
 
+#[cfg(target_os = "linux")]
+#[repr(C)]
+pub struct GPollFD {
+    pub fd: c_int,
+    pub events: u16,
+    pub revents: u16,
+}
+
+#[cfg(target_os = "linux")]
+library!(BusPoll {
+    gst_bus_get_pollfd: unsafe extern "C" fn(*mut c_void, *mut GPollFD),
+});
+
 library!(GstApp {
     gst_app_sink_set_callbacks: unsafe extern "C" fn(
         *mut c_void,
@@ -348,6 +361,8 @@ pub struct Api {
     pub glib: Glib,
     pub gobject: GObject,
     pub gst: Gst,
+    #[cfg(target_os = "linux")]
+    pub bus_poll: Option<BusPoll>,
     pub app: GstApp,
     /// Colorimetry from ISO code points (GStreamer 1.18 and later).
     pub colour: Option<GstColour>,
@@ -549,6 +564,9 @@ fn load() -> Result<Api, String> {
         gst,
         app,
         colour,
+        #[cfg(target_os = "linux")]
+        // SAFETY: the same libgstreamer used by Gst, optional since 1.14.
+        bus_poll: unsafe { BusPoll::load(&libraries[2]) }.ok(),
         version: (major, minor, micro),
         _libraries: libraries,
     })

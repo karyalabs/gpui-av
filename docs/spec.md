@@ -22,10 +22,12 @@ Work in this order. Close an item with linked measurements or tests.
    startup to Playing, paused CPU, seek completion and post-release RSS.
    [E11](../experiments/e11-backend/README.md) also tests returning to
    a paused video after seeking with the view removed.
-2. [ ] Replace periodic work with notifications where measured. Compare
-   idle, audio-only and playing sessions, wake on seeks and errors,
-   preserve timed captions and verify teardown over 100 reopen cycles.
-   Check memory plateaus after warmup and count open descriptors.
+2. [x] [Linux bus notifications](../experiments/e11-backend/notifications/README.md)
+   reduced paused CPU for both video and audio. The 20 ms timer remains
+   for captions and fallback. Seek, error and timed cue probes passed.
+   The 100-cycle teardown probe checks handle release, RSS and descriptors.
+   Keep profiling cold startup and retained memory. The combined E11
+   changes measured 35.51% CPU in the full player with no RSS win.
 3. [ ] Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and

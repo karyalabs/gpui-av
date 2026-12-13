@@ -20,6 +20,8 @@ smallvec.workspace = true
 libloading.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+async-io = "2.6"
+futures-lite = "2.6"
 raw-window-handle = "0.6"
 x11rb = { version = "0.13", features = ["render", "shape"] }
 
