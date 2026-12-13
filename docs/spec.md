@@ -625,7 +625,12 @@ picker in the lab so they can be tested.
 - **Interactive mode.** A clip list, the player, and a stats overlay:
   backend, presenter, fps, dropped frames, A/V drift, colour range and
   matrix. The backend can be switched at run time, which also exercises the
-  pluggable `Backend` trait.
+  pluggable `Backend` trait. When the duration is known the timeline shows
+  progress and buffered ranges. A drag previews the time and seeks once on
+  release, keeping paused clips paused. With no targets the desktop lab
+  looks in `clips/real` first (`scripts/fetch-real-clips.sh --sample` fetches
+  a CC BY 3.0 excerpt of Big Buck Bunny by the Blender Foundation). The
+  built-in patterns remain available offline with `--backend test-pattern`.
 - **`--bench` mode.** Plays a list of clips without a person and writes JSON
   per clip and backend: time to first frame, seek time, CPU, memory, dropped
   frames, A/V drift, and whether the reported metadata matched the

@@ -5,13 +5,16 @@
 //! picture, never over it, because on the web GPUI cannot draw on top of
 //! the video.
 
+use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, div, px, rgb,
+    App, AppContext, Bounds, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    div, px, relative, rgb,
 };
 use gpui_av::{
     Backend, ColorMatrix, ColorRange, MediaInfo, PlaybackState, PlayerEvent, Subtitles, Track,
@@ -72,6 +75,8 @@ enum Stage {
 struct Playing {
     player: Entity<VideoPlayer>,
     meter: Meter,
+    timeline: Rc<Cell<Bounds<Pixels>>>,
+    preview: Option<Duration>,
     /// A `.vtt` or `.srt` file beside the clip: its name, and the cues or
     /// why they could not be read.
     subtitles: Option<(String, Result<Subtitles, String>)>,
@@ -255,6 +260,8 @@ impl LabView {
         self.playing = Some(Playing {
             player,
             meter: Meter::new(),
+            timeline: Default::default(),
+            preview: None,
             subtitles,
             #[cfg(target_family = "wasm")]
             _sidecar: sidecar,
@@ -319,7 +326,7 @@ impl LabView {
         cx.notify();
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+    fn sidebar(&self, buffered: &[Range<Duration>], cx: &mut Context<Self>) -> Div {
         let backends = self.backends.iter().enumerate().map(|(index, backend)| {
             row(("backend", index), backend.name(), index == self.backend).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.select_backend(index, cx)),
@@ -362,11 +369,11 @@ impl LabView {
                     .flex_shrink(1.)
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(self.stats(cx)),
+                    .child(self.stats(buffered, cx)),
             )
     }
 
-    fn stats(&self, cx: &App) -> Div {
+    fn stats(&self, buffered: &[Range<Duration>], cx: &App) -> Div {
         let Some(playing) = &self.playing else {
             return div().child("No clip. Pass files, folders or URLs on the command line.");
         };
@@ -387,7 +394,7 @@ impl LabView {
                     or_dash(info.duration.map(clock))
                 ),
             ),
-            ("buffered", buffered_label(&player.buffered())),
+            ("buffered", buffered_label(buffered)),
             (
                 "audio track",
                 track_label(info, TrackKind::Audio, info.audio_track),
@@ -502,6 +509,116 @@ impl LabView {
         panel
     }
 
+    // Only commit on release. Sending a seek on every mouse move can
+    // leave a slow decoder chasing targets long after the drag ends.
+    fn preview_seek(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        let bounds = playing.timeline.get();
+        let target = playing
+            .player
+            .read(cx)
+            .duration()
+            .and_then(|duration| seek_target(duration, bounds, x));
+        if playing.preview != target {
+            playing.preview = target;
+            cx.notify();
+        }
+    }
+
+    fn finish_seek(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.playing.as_ref().is_some_and(|p| p.preview.is_some()) {
+            self.preview_seek(event.position.x, cx);
+            if let Some(target) = self.playing.as_mut().and_then(|p| p.preview.take()) {
+                self.seek_to(target, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn timeline(&self, buffered: &[Range<Duration>], cx: &mut Context<Self>) -> Option<Div> {
+        let playing = self.playing.as_ref()?;
+        let player = playing.player.read(cx);
+        let duration = player.duration().filter(|d| !d.is_zero())?;
+        let position = playing.preview.unwrap_or_else(|| player.position());
+        let fraction = |time: Duration| time.min(duration).div_duration_f32(duration);
+        let progress = fraction(position);
+        let bounds = playing.timeline.clone();
+        let accent = rgb(if playing.preview.is_some() {
+            0xffc36b
+        } else {
+            0x72a5ff
+        });
+        let rail = div()
+            .relative()
+            .w_full()
+            .h(px(6.))
+            .bg(rgb(0x383e4b))
+            .rounded_full()
+            .children(buffered.iter().filter_map(|range| {
+                let start = fraction(range.start);
+                let end = fraction(range.end);
+                (end > start).then(|| {
+                    div()
+                        .absolute()
+                        .h_full()
+                        .left(relative(start))
+                        .w(relative(end - start))
+                        .bg(rgb(0x646f83))
+                        .rounded_full()
+                })
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .h_full()
+                    .w(relative(progress))
+                    .bg(accent)
+                    .rounded_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(progress))
+                    .ml(px(-6.))
+                    .top(px(-3.))
+                    .size(px(12.))
+                    .rounded_full()
+                    .bg(accent),
+            );
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .pt_1()
+                .bg(rgb(PANEL))
+                .text_xs()
+                .child(div().w(px(64.)).text_color(accent).child(clock(position)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_children_prepainted(move |children, _, _| bounds.set(children[0]))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                this.preview_seek(event.position.x, cx);
+                            }),
+                        )
+                        .child(rail),
+                )
+                .child(div().text_color(rgb(MUTED)).child(clock(duration))),
+        )
+    }
+
     fn transport(&self, cx: &mut Context<Self>) -> Div {
         let paused = self.player().is_none_or(|player| {
             !matches!(
@@ -604,7 +721,13 @@ impl LabView {
     fn stage(&self) -> Stateful<Div> {
         let stage = div().id("stage").flex_1().min_h_0().bg(rgb(0x000000));
         let Some(player) = self.player() else {
-            return stage;
+            return stage.flex().flex_col().items_center().justify_center().gap_2()
+                .child("Choose a clip from the sidebar")
+                .child(div().text_color(rgb(MUTED)).child(if cfg!(target_family = "wasm") {
+                    "Serve a folder of films with scripts/web serve clips/real"
+                } else {
+                    "For a sample film, run scripts/fetch-real-clips.sh --sample and reopen the lab"
+                }));
         };
         match self.stage {
             Stage::Fill => stage
@@ -659,13 +782,31 @@ impl Render for LabView {
             }
         }
         let stage = self.stage();
+        let buffered = self
+            .player()
+            .map(|p| p.read(cx).buffered())
+            .unwrap_or_default();
         div()
             .size_full()
             .flex()
             .bg(rgb(BACKGROUND))
             .text_color(rgb(TEXT))
             .text_sm()
-            .child(self.sidebar(cx))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if let Some(playing) = &mut this.playing
+                    && playing.preview.is_some()
+                {
+                    if event.dragging() {
+                        this.preview_seek(event.position.x, cx);
+                    } else {
+                        playing.preview = None;
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_seek))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_seek))
+            .child(self.sidebar(&buffered, cx))
             .child(
                 div()
                     .flex_1()
@@ -674,6 +815,7 @@ impl Render for LabView {
                     .flex()
                     .flex_col()
                     .child(stage)
+                    .children(self.timeline(&buffered, cx))
                     .child(self.transport(cx)),
             )
     }
@@ -888,6 +1030,18 @@ fn buffered_label(ranges: &[std::ops::Range<Duration>]) -> String {
         .join(", ")
 }
 
+fn seek_target(duration: Duration, bounds: Bounds<Pixels>, x: Pixels) -> Option<Duration> {
+    if bounds.size.width <= px(0.) || duration.is_zero() {
+        return None;
+    }
+    let fraction = ((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.);
+    Some(if fraction == 1. {
+        duration
+    } else {
+        duration.mul_f64(fraction.into())
+    })
+}
+
 fn clock(time: Duration) -> String {
     let tenths = time.as_millis() / 100;
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
@@ -968,6 +1122,61 @@ mod tests {
         view.update(cx, |view, cx| view.select_clip(1, cx));
         cx.run_until_parked();
         assert!(matches!(state(&view, cx), PlaybackState::Failed(_)));
+    }
+
+    #[gpui::test]
+    fn dragging_previews_then_seeks_once_without_resuming(cx: &mut TestAppContext) {
+        let (view, cx) = lab(cx);
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.toggle_play(cx));
+        cx.run_until_parked();
+        let (bounds, before) = view.read_with(cx, |view, cx| {
+            let playing = view.playing.as_ref().unwrap();
+            (playing.timeline.get(), playing.player.read(cx).position())
+        });
+        assert!(bounds.size.width > px(0.));
+        let mut point = bounds.center();
+        cx.simulate_mouse_down(point, MouseButton::Left, Default::default());
+        point.x += bounds.size.width * 0.25;
+        point.y -= px(40.);
+        cx.simulate_mouse_move(point, MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| {
+            let playing = view.playing.as_ref().unwrap();
+            assert_eq!(playing.preview, Some(Duration::from_millis(3750)));
+            assert_eq!(playing.player.read(cx).position(), before);
+            assert!(playing.meter.last_seek.is_none());
+        });
+        cx.simulate_mouse_up(point, MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        assert_eq!(state(&view, cx), PlaybackState::Paused);
+        view.read_with(cx, |view, cx| {
+            let playing = view.playing.as_ref().unwrap();
+            assert_eq!(playing.preview, None);
+            assert_eq!(
+                playing.player.read(cx).position(),
+                Duration::from_millis(3750)
+            );
+            assert!(playing.meter.last_seek.is_some());
+        });
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.player().unwrap().read(cx).position(),
+                Duration::from_millis(2500)
+            );
+        });
+    }
+
+    #[test]
+    fn a_seek_stays_in_the_clip_and_needs_a_length_and_width() {
+        let duration = Duration::from_secs(60);
+        let bounds = Bounds::new(gpui::point(px(100.), px(0.)), gpui::size(px(400.), px(6.)));
+        assert_eq!(seek_target(duration, bounds, px(50.)), Some(Duration::ZERO));
+        assert_eq!(seek_target(duration, bounds, px(520.)), Some(duration));
+        assert_eq!(seek_target(Duration::ZERO, bounds, px(250.)), None);
+        assert_eq!(seek_target(duration, Bounds::default(), px(0.)), None);
     }
 
     #[gpui::test]

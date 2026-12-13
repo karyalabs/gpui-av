@@ -15,7 +15,8 @@
 //! cargo run --release -p gpui-av-lab -- --soak 600 clips/h264-1920x1080-60fps.mp4
 //! ```
 //!
-//! With no arguments it plays the built-in test patterns. `--bench` and
+//! With no targets the desktop lab prefers local films in clips/real.
+//! Otherwise it offers built-in test patterns. `--bench` and
 //! `--soak` always play muted.
 
 mod backends;
@@ -166,7 +167,9 @@ fn manifest_clips(manifest: &Manifest, options: &Options) -> Vec<Clip> {
 
 /// What the lab does once its window is open.
 enum Mode {
-    Interactive,
+    Interactive {
+        autoplay: bool,
+    },
     Bench {
         jobs: Vec<Job>,
         backends: Vec<usize>,
@@ -253,12 +256,28 @@ fn plan(options: Options, manifest: Option<&str>) -> Result<Plan, String> {
                 },
             )
         } else {
+            #[cfg(not(target_family = "wasm"))]
+            if options.targets.is_empty()
+                && options.backend.as_deref() != Some("test-pattern")
+                && std::path::Path::new("clips/real").is_dir()
+            {
+                clips = clips::from_targets(&["clips/real".into()], &[])?;
+            }
+            // Keep synthetic motion opt-in when no film is available.
+            let autoplay = !clips.is_empty() || options.backend.as_deref() == Some("test-pattern");
+            let chosen = if clips.is_empty() && chosen.is_none() {
+                backends
+                    .iter()
+                    .position(|backend| backend.name() == "test-pattern")
+            } else {
+                chosen
+            };
             clips.extend(clips::built_in());
             // Interactive: the chosen backend goes first, so it starts.
             if let Some(chosen) = chosen {
                 backends.swap(0, chosen);
             }
-            (clips, Mode::Interactive)
+            (clips, Mode::Interactive { autoplay })
         }
     };
     Ok(Plan {
@@ -281,7 +300,7 @@ async fn run_unattended(
     cx: &mut AsyncApp,
 ) {
     let (json, passed) = match mode {
-        Mode::Interactive => return,
+        Mode::Interactive { .. } => return,
         Mode::Bench { jobs, backends } => {
             let report = bench::run(&view, &jobs, &backends, play_seconds, cx).await;
             let mut summary = format!("bench: {} passed, {} failed", report.passed, report.failed);
@@ -326,7 +345,8 @@ fn launch(plan: Plan, cx: &mut App) {
         out,
     } = plan;
     let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
-    let unattended = !matches!(mode, Mode::Interactive);
+    let unattended = !matches!(mode, Mode::Interactive { .. });
+    let autoplay = matches!(mode, Mode::Interactive { autoplay: true });
     let window = cx
         .open_window(
             WindowOptions {
@@ -343,7 +363,7 @@ fn launch(plan: Plan, cx: &mut App) {
                 ..WindowOptions::default()
             },
             // Unattended runs choose their own clips; nothing autoplays.
-            |_, cx| cx.new(|cx| LabView::new(backends, clips, settings, !unattended, cx)),
+            |_, cx| cx.new(|cx| LabView::new(backends, clips, settings, autoplay, cx)),
         )
         .expect("open the lab's window");
     cx.activate(true);
@@ -485,6 +505,23 @@ mod tests {
             panic!("expected a bench");
         };
         assert_eq!(pattern.backends[backends[0]].name(), "test-pattern");
+    }
+
+    #[test]
+    fn patterns_only_autoplay_when_requested() {
+        let empty = std::env::temp_dir().join(format!("gpui-av-empty-{}", std::process::id()));
+        std::fs::create_dir(&empty).unwrap();
+        for (backend, expected) in [(None, false), (Some("test-pattern"), true)] {
+            let options = Options {
+                targets: vec![empty.to_string_lossy().into_owned()],
+                backend: backend.map(str::to_owned),
+                ..Options::default()
+            };
+            let plan = plan(options, None).unwrap();
+            assert!(matches!(plan.mode, Mode::Interactive { autoplay } if autoplay == expected));
+            assert_eq!(plan.backends[0].name(), "test-pattern");
+        }
+        std::fs::remove_dir(empty).unwrap();
     }
 
     #[test]
