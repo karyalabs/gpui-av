@@ -578,6 +578,13 @@ pairs on software Vulkan, median process CPU fell from 91.1% to 61.1%
 of one core and RSS from 195.5 to 185.8 MiB. Median drops rose from
 1 to 3.5 per ten seconds. Larger and unknown sizes keep decoder defaults.
 
+In the [stock GPUI comparison](../experiments/e2-gstreamer/stock-gpui/),
+a fresh baseline at `1c0f342` used 54.4% of one core with the full
+player. Upgrading GPUI and Rust reduced that to 41.2% with similar RSS
+and one additional median drop per ten seconds. In a separate test on
+0.3.16, the same player window with a blank panel used 36.0% versus
+40.7% with live controls. These Linux results use software Vulkan.
+
 ### Audio-only playback and attachment lifecycle
 
 `Source::audio_only()` requests sound without a picture. The same

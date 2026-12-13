@@ -19,8 +19,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 # GPUI's web platform shares memory with worker threads, which needs a
-# nightly std rebuilt with atomics (the same pin as gpuicn and Matty).
-toolchain=nightly-2026-08-17
+# nightly std rebuilt with atomics and a compiler new enough for GPUI.
+toolchain=nightly-2026-12-10
 target_dir="$root/target/web"
 dist="$target_dir/dist"
 
