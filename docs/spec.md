@@ -45,6 +45,13 @@ Work in this order. Close an item with linked measurements or tests.
    Full-player CPU moved from 37.96% to 36.62% and RSS from 170.27 to
    169.35 MiB. Startup and paused seeks regressed. Test GPU plane import
    and the cost of retaining a decoder surface before expanding coverage.
+   [E15](../experiments/e15-decoders/) measured 22.88 MiB lower full-player
+   RSS using two different system decoders, with higher CPU. The alternate
+   pair led video by 21–46 ms on synchronized flash and tone tests. Run
+   the E15 decoded onset check before adopting decoder changes. Preserve
+   system decoder choice. Use `GPUI_AV_GSTREAMER_STATS=1` to record the
+   negotiated decoder, pixel format and memory features before testing
+   GPU import. A memory feature alone cannot establish zero-copy.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
    patch optional. Propose a minimal upstream GPUI change if it wins.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
@@ -753,6 +760,7 @@ question; when it is done, the answer is folded into this spec.
 | E8 | macOS HDR output | Stock GPUI uses standard range. The extended range experiment required a fork. |
 | E9 | Which renderer boundary should replace the current one? | [Software comparisons and HDR probes](../experiments/e9-renderer/) complete. Physical GPU and HDR display tests remain open. |
 | E10 | Can stock-compatible texture reuse improve the full player? | [Allocation reuse verified](../experiments/e10-texture-reuse/), performance mixed. Opt-in experiment only. |
+| E15 | Can system decoder choice reduce the memory floor? | [Linux decoder comparison](../experiments/e15-decoders/). Keep system defaults. |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3

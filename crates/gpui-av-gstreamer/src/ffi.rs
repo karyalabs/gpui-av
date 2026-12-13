@@ -272,6 +272,11 @@ pub fn soup_api() -> Result<&'static SoupApi, &'static str> {
 library!(Gst {
     gst_init_check: unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char, *mut *mut GError) -> gboolean,
     gst_version: unsafe extern "C" fn(*mut c_uint, *mut c_uint, *mut c_uint, *mut c_uint),
+    gst_element_get_factory: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    gst_object_get_name: unsafe extern "C" fn(*mut c_void) -> *mut c_char,
+    gst_caps_get_features: unsafe extern "C" fn(*const c_void, c_uint) -> *mut c_void,
+    gst_caps_features_contains: unsafe extern "C" fn(*const c_void, *const c_char) -> gboolean,
+    gst_caps_features_is_any: unsafe extern "C" fn(*const c_void) -> gboolean,
     gst_element_factory_get_metadata: unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_char,
     gst_element_factory_make: unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void,
     gst_parse_bin_from_description: unsafe extern "C" fn(*const c_char, gboolean, *mut *mut GError) -> *mut c_void,

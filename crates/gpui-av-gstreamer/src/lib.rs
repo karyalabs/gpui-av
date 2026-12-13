@@ -20,6 +20,11 @@
 //! negotiate progressive 8-bit I420 for small local AVC files and defer
 //! conversion until a display image is needed. The default remains BGRA.
 //!
+//! Set `GPUI_AV_GSTREAMER_STATS=1` before opening a session to log
+//! decoder factories with static output pads, negotiated formats and
+//! memory features, plus copy and paint counters at teardown. The caps
+//! describe the pad contract and cannot prove zero-copy presentation.
+//!
 //! GStreamer runs on macOS and Windows too, so the crate builds there; it
 //! is only tried on Linux so far. In a browser this crate is empty.
 
