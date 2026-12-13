@@ -4,7 +4,7 @@
 use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::ops::Range;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,11 +30,54 @@ fn video_sink(serial: bool) -> String {
     )
 }
 
-/// A decoded frame, ready to paint.
+/// Only the latest sample survives when the element isn't mounted.
 pub(crate) struct Frame {
-    /// The presentation time, when the stream gave one.
     pub pts: Option<Duration>,
-    pub picture: Arc<RenderImage>,
+    picture: Picture,
+}
+
+enum Picture {
+    Ready(Arc<RenderImage>),
+    Deferred(Sample),
+}
+
+/// One owned reference from appsink. Never store a mapped buffer.
+struct Sample {
+    api: &'static Api,
+    raw: *mut c_void,
+}
+
+// SAFETY: GstSample is a refcounted, thread-safe mini-object. We only
+// transfer an owned, immutable reference. No borrowed data escapes.
+unsafe impl Send for Sample {}
+
+impl Drop for Sample {
+    fn drop(&mut self) {
+        // SAFETY: pull_sample or pull_preroll transferred this reference.
+        unsafe { (self.api.gst.gst_mini_object_unref)(self.raw) }
+    }
+}
+
+impl Sample {
+    fn copy(&self, shared: &Shared) -> Option<Arc<RenderImage>> {
+        let started = std::time::Instant::now();
+        // SAFETY: self holds the reference through mapping and unmapping.
+        let picture = unsafe { copy_frame(self.api, self.raw) }?;
+        shared
+            .copy_nanos
+            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        shared.copies.fetch_add(1, Ordering::Relaxed);
+        Some(picture)
+    }
+}
+
+impl Frame {
+    pub fn into_picture(self, shared: &Shared) -> Option<Arc<RenderImage>> {
+        match self.picture {
+            Picture::Ready(image) => Some(image),
+            Picture::Deferred(sample) => sample.copy(shared),
+        }
+    }
 }
 
 /// What the streaming thread leaves for the main thread.
@@ -50,6 +93,8 @@ pub(crate) struct Frames {
 pub(crate) struct Shared {
     events: gpui_av::EventSink,
     pub frames: Mutex<Frames>,
+    /// A hint only. Either representation is valid if mounting races a sample.
+    pub mounts: AtomicUsize,
     /// Time spent copying frames out of GStreamer, and how many, for the
     /// copy cost in E2.
     pub copy_nanos: AtomicU64,
@@ -342,6 +387,7 @@ impl Pipeline {
             let shared = Arc::new(Shared {
                 events,
                 frames: Mutex::default(),
+                mounts: AtomicUsize::new(0),
                 copy_nanos: AtomicU64::new(0),
                 copies: AtomicU64::new(0),
                 last_pts: AtomicU64::new(0),
@@ -1217,8 +1263,8 @@ unsafe extern "C" fn on_sample(sink: *mut c_void, data: *mut c_void) -> ffi::Gst
     unsafe { take_sample(sink, data, false) }
 }
 
-/// Copies the sink's next frame into a GPUI image: the one copy a frame
-/// costs on its way to GPUI's texture upload.
+/// Prepare visible frames on the streaming thread. When hidden, retain
+/// only the newest sample so a paused seek can still paint on remount.
 ///
 /// # Safety
 /// `sink` is our appsink and `data` our `Shared`.
@@ -1237,16 +1283,24 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
         if sample.is_null() {
             return ffi::GST_FLOW_OK;
         }
-        let started = std::time::Instant::now();
-        let frame = copy_frame(api, sample);
-        (api.gst.gst_mini_object_unref)(sample);
-        let Some(frame) = frame else {
+        let sample = Sample { api, raw: sample };
+        let buffer = (api.gst.gst_sample_get_buffer)(sample.raw);
+        if buffer.is_null() {
             return ffi::GST_FLOW_OK;
+        }
+        let pts = (*buffer).pts;
+        let picture = if shared.mounts.load(Ordering::Relaxed) == 0 {
+            Picture::Deferred(sample)
+        } else {
+            let Some(image) = sample.copy(shared) else {
+                return ffi::GST_FLOW_OK;
+            };
+            Picture::Ready(image)
         };
-        shared
-            .copy_nanos
-            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-        shared.copies.fetch_add(1, Ordering::Relaxed);
+        let frame = Frame {
+            pts: (pts != ffi::GST_CLOCK_TIME_NONE).then(|| Duration::from_nanos(pts)),
+            picture,
+        };
         if let Some(pts) = frame.pts {
             shared
                 .last_pts
@@ -1262,6 +1316,9 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             if old.pts != frames.latest.as_ref().and_then(|frame| frame.pts) {
                 frames.replaced += 1;
             }
+            // Returning a sample to its pool may run external finalizers.
+            drop(frames);
+            drop(old);
         } else {
             // sync=true delivers the picture at its presentation time.
             // Only the empty-to-full transition needs a wakeup. A slow
@@ -1275,7 +1332,7 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
 
 /// # Safety
 /// `sample` must be a valid sample.
-unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Frame> {
+unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Arc<RenderImage>> {
     let gst = &api.gst;
     // SAFETY: per the contract; the buffer is unmapped before returning.
     unsafe {
@@ -1290,7 +1347,6 @@ unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Frame> {
         (gst.gst_structure_get_int)(structure, c"height".as_ptr(), &mut height);
         let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
         let row = width as usize * 4;
-        let pts = (*buffer).pts;
         let mut map = ffi::GstMapInfo::default();
         if (gst.gst_buffer_map)(buffer, &mut map, ffi::GST_MAP_READ) == 0 {
             return None;
@@ -1316,13 +1372,10 @@ unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Frame> {
         };
         (gst.gst_buffer_unmap)(buffer, &mut map);
         let image = RgbaImage::from_raw(width, height, pixels?)?;
-        Some(Frame {
-            pts: (pts != ffi::GST_CLOCK_TIME_NONE).then(|| Duration::from_nanos(pts)),
-            picture: Arc::new(RenderImage::new(SmallVec::from_elem(
-                ImageFrame::new(image),
-                1,
-            ))),
-        })
+        Some(Arc::new(RenderImage::new(SmallVec::from_elem(
+            ImageFrame::new(image),
+            1,
+        ))))
     }
 }
 
