@@ -44,7 +44,20 @@ build a `gpui_av::Fallback` and pass it to `gpui_av::set_default_backend`.
 
 ## Try it
 
-The lab plays any folder of videos, natively or in a browser:
+Try a one-minute excerpt from [Big Buck Bunny](https://www.bigbuckbunny.org/)
+© Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/),
+via [MediaElement](https://github.com/mediaelement/mediaelement-files).
+
+```sh
+scripts/fetch-real-clips.sh --sample
+cargo run -p gpui-av-lab
+```
+
+Click the timeline to jump or drag to preview a time and release to seek.
+Blue shows playback progress, grey shows buffered ranges and amber shows
+the pending seek. The timeline appears once the clip has a known length.
+
+The lab also plays any folder of videos, natively or in a browser:
 
 ```sh
 cargo run --release -p gpui-av-lab -- ~/Movies   # macOS
@@ -79,7 +92,8 @@ Part of [Karya Labs](https://github.com/karyalabs), alongside
 - `crates/gpui-av-remux`: Matroska and WebM to fragmented MP4 (and HLS),
   in pure Rust, for AVFoundation and browsers.
 - `lab/`: `gpui-av-lab`, the playground. `cargo run -p gpui-av-lab -- clips/`
-  plays a folder; with no arguments it plays built-in test patterns.
+  plays a folder. With no arguments it plays films from `clips/real` or
+  waits for you to pick a test pattern if the folder has no films.
 - `scripts/`: the web build and its server (`web`, `serve.py`), the clip
   scripts, and a dev-only virtual screen for measuring on a Mac in use.
 - `experiments/`: one folder per experiment, each with a README holding the
