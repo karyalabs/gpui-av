@@ -1,0 +1,46 @@
+"""Offline installer checks. Run after cargo fetch with Python 3.12+."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class PrepareRenderer(unittest.TestCase):
+    def test_bad_cache_never_installs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            archive = directory / "registry/cache/mock/gpui-pre-wgpu-0.3.16.crate"
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b"invalid")
+            output = directory / "destination"
+            result = subprocess.run(
+                [sys.executable, ROOT / "scripts/prepare-gpui.py", "--offline", output],
+                env=dict(os.environ, CARGO_HOME=tmp), capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"No verified", result.stderr)
+            self.assertFalse(output.exists())
+
+    def test_build_config_and_overwrite_protection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "renderer with spaces"
+            command = [sys.executable, ROOT / "scripts/prepare-gpui.py", "--offline", dest]
+            subprocess.run(command, check=True)
+            config = tomllib.loads((dest / "gpui-av.toml").read_text())
+            self.assertEqual(config["patch"]["crates-io"]["gpui-pre-wgpu"]["path"], str(dest.resolve()))
+            self.assertEqual((dest / "LICENSE-APACHE").read_bytes(), (ROOT / "patches/LICENSE-APACHE").read_bytes())
+            source = dest / "src/wgpu_atlas.rs"
+            self.assertIn("Modified by gpui-av", source.read_text())
+            source.write_text("user edit")
+            result = subprocess.run(command, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(source.read_text(), "user edit")
+
+
+if __name__ == "__main__":
+    unittest.main()
