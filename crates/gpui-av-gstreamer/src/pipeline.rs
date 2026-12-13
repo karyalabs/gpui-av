@@ -18,13 +18,17 @@ use smallvec::SmallVec;
 
 use crate::ffi::{self, Api, GstMessage};
 
-/// What the video branch does to each decoded frame: turn it upright
-/// (rotation tags), convert it to the BGRA GPUI's images hold, and hand it
-/// to us. `n-threads=0` lets the conversion use every core, which keeps
-/// the time from decode to screen short.
-const VIDEO_SINK: &str = "videoflip video-direction=auto ! videoconvert n-threads=0 \
-     ! appsink name=sink caps=video/x-raw,format=BGRA sync=true qos=true \
-     max-lateness=20000000 enable-last-sample=false max-buffers=1 drop=true";
+/// Convert on the streaming thread for small AVC frames. Larger or
+/// unknown streams keep automatic parallelism. Both branches apply the
+/// same rotation tags, output format, clock and backpressure policy.
+fn video_sink(serial: bool) -> String {
+    let threads = u8::from(serial);
+    format!(
+        "videoflip video-direction=auto ! videoconvert n-threads={threads} \
+        ! appsink name=sink caps=video/x-raw,format=BGRA sync=true qos=true \
+        max-lateness=20000000 enable-last-sample=false max-buffers=1 drop=true"
+    )
+}
 
 /// A decoded frame, ready to paint.
 pub(crate) struct Frame {
@@ -182,7 +186,8 @@ impl Pipeline {
             }
             let playbin = (gst.gst_object_ref_sink)(playbin);
             let playbin_ref = Object(playbin);
-            if video.is_some_and(small_avc) {
+            let serial = video.is_some_and(small_avc);
+            if serial {
                 (gobject.g_signal_connect_data)(
                     playbin,
                     c"element-setup".as_ptr(),
@@ -222,11 +227,12 @@ impl Pipeline {
                 let mut error = ptr::null_mut();
                 // capssetter is in plugins-good; without it, the decoder's
                 // colorimetry stands.
+                let sink_description = video_sink(serial);
                 let mut colour = None;
                 let bin = colorimetry
                     .and_then(|colorimetry| {
                         let description = c_string(&format!(
-                            "capssetter caps=\"video/x-raw,colorimetry=(string){colorimetry}\" ! {VIDEO_SINK}"
+                            "capssetter caps=\"video/x-raw,colorimetry=(string){colorimetry}\" ! {sink_description}"
                         ))
                         .ok()?;
                         let mut ignored = ptr::null_mut();
@@ -241,7 +247,7 @@ impl Pipeline {
                     })
                     .unwrap_or(ptr::null_mut());
                 let bin = if bin.is_null() {
-                    let description = c_string(VIDEO_SINK)?;
+                    let description = c_string(&sink_description)?;
                     (gst.gst_parse_bin_from_description)(description.as_ptr(), 1, &mut error)
                 } else {
                     bin
@@ -275,7 +281,11 @@ impl Pipeline {
                 if audio_only {
                     flags & !(ffi::GST_PLAY_FLAG_VIDEO | ffi::GST_PLAY_FLAG_TEXT)
                 } else {
-                    flags | ffi::GST_PLAY_FLAG_NATIVE_VIDEO | ffi::GST_PLAY_FLAG_TEXT
+                    // We never adjust brightness, contrast, hue or saturation.
+                    // Avoid playbin's extra converter and videobalance.
+                    (flags & !ffi::GST_PLAY_FLAG_SOFT_COLORBALANCE)
+                        | ffi::GST_PLAY_FLAG_NATIVE_VIDEO
+                        | ffi::GST_PLAY_FLAG_TEXT
                 },
                 ptr::null::<c_void>(),
             );
@@ -1380,6 +1390,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn conversion_threads_do_not_change_sink_policy() {
+        let serial = video_sink(true);
+        assert!(serial.contains("videoconvert n-threads=1 "));
+        assert_eq!(
+            serial.replace("n-threads=1", "n-threads=0"),
+            video_sink(false)
+        );
+    }
 
     #[test]
     fn serial_decode_only_for_known_sd_avc() {

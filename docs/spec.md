@@ -389,21 +389,31 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   window, so GPUI's drawing is not in that). A browser shows the same
   file in real HDR. GPUI's Metal layer is 8-bit without extended range
   and its surface takes only 8-bit NV12, so real HDR output on macOS
-  needs either that changed in GPUI or a presenter of our own that lets
-  macOS draw the video (E8). With stock GPUI, standard range is the
-  only output on macOS. The media info reports the transfer function
+  is blocked on upstream support (E8). Keep the stock SDR path for now.
+  The media info reports the transfer function
   (`Sdr`, `Pq`, `Hlg`), read from the track's format description, so an
   app can tell which files are affected.
+
+  The standalone [GPUI Metal renderer](https://github.com/zed-industries/gpui/blob/main/crates/gpui_platform_apple/src/metal_renderer.rs)
+  still uses a BGRA8 layer and expects 8-bit full-range bi-planar video.
+  Start with a [GPUI discussion](https://github.com/zed-industries/gpui/discussions)
+  about accepting 10-bit video with range, matrix, primaries and transfer
+  metadata. The renderer needs extended dynamic range output and a way
+  to handle changes in display headroom. Verify PQ and HLG against native
+  playback on an HDR Mac, including moving the window to an SDR screen,
+  before advertising HDR output. Keep renderer changes upstream.
 - **Linux (E2).** `gpui-av-gstreamer` loads GLib and GStreamer 1.x with
   `dlopen` when the first source opens (a hand-written table of the few
   functions it calls), so it links nothing at build time; the crate
   builds on every desktop target and is tried on Linux only.
   `GStreamerBackend::is_available` tells an app whether GStreamer is
   there. The session is a `playbin` whose video sink is
-  `videoflip video-direction=auto ! videoconvert n-threads=0 ! appsink`
-  with BGRA caps: the rotation tag is applied before the frame reaches
-  us, and the conversion uses every core to keep its latency short. The
-  appsink's callback copies each frame into a `RenderImage` on
+  `videoflip video-direction=auto ! videoconvert ! appsink`
+  with BGRA caps. The converter uses one thread for known AVC streams
+  up to 720 × 576 pixels by area. All others retain automatic threading.
+  We disable playbin's unused software color balance stage. Rotation,
+  colorimetry correction and conversion to BGRA still run in the sink.
+  The appsink's callback copies each frame into a `RenderImage` on
   GStreamer's thread and keeps only the newest; `paint` draws it with
   `paint_image` and frees the previous one. The appsink syncs to the
   pipeline clock (the audio clock), so a frame arrives when it is due;
@@ -523,7 +533,7 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
 
 ### 4.3 Stock GPUI
 
-The workspace uses Rust 1.100.1 and stock GPUI 0.3.16 from crates.io.
+The workspace uses Rust 1.100.1 and stock GPUI (`gpui-pre` 0.3.16) from crates.io.
 The core, platform and renderer packages resolve to the same snapshot.
 The wgpu renderer requests wgpu 30 and resolves to 30.0.2. Newer major
 versions require a compatible GPUI release. No Git patches are applied.
@@ -584,6 +594,13 @@ player. Upgrading GPUI and Rust reduced that to 41.2% with similar RSS
 and one additional median drop per ten seconds. In a separate test on
 0.3.16, the same player window with a blank panel used 36.0% versus
 40.7% with live controls. These Linux results use software Vulkan.
+
+The [conversion experiment](../experiments/e2-gstreamer/stock-conversion/)
+compares two stock builds on the same full player. With the unused
+balance stage disabled and small AVC conversion on the streaming thread,
+median CPU changed from 37.36% to 36.38% and RSS from 188.87 to 189.09
+MiB at 23.95 fps and 0.5 drops per ten seconds in both builds. Run
+ranges overlap. The 30% CPU and lower memory goals remain open.
 
 ### Audio-only playback and attachment lifecycle
 

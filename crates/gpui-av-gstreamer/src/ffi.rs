@@ -50,6 +50,7 @@ pub const GST_MESSAGE_QOS: c_int = 1 << 24;
 pub const GST_PLAY_FLAG_VIDEO: c_uint = 1;
 pub const GST_PLAY_FLAG_TEXT: c_uint = 1 << 2;
 pub const GST_PLAY_FLAG_NATIVE_VIDEO: c_uint = 1 << 6;
+pub const GST_PLAY_FLAG_SOFT_COLORBALANCE: c_uint = 1 << 10;
 
 #[repr(C)]
 pub struct GError {
