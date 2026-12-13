@@ -19,11 +19,6 @@ use crate::pipeline::{Event, Picture, Pipeline};
 /// this: they reach the session from GStreamer's own thread.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
-/// How long the session keeps asking for window frames while it waits for
-/// a picture that has not arrived (the first frame, or the frame after a
-/// seek while paused).
-const FRAME_WAIT: Duration = Duration::from_secs(3);
-
 /// A stream that ends this far before its stated length is cut off.
 const TRUNCATED: Duration = Duration::from_secs(1);
 
@@ -76,7 +71,6 @@ struct Inner {
     sink_dropped_seen: u64,
     drift_from: Option<Instant>,
     max_drift: Option<Duration>,
-    awaiting_frame: Option<Instant>,
     /// Time spent in `paint_image` for new frames (GPUI's upload), for
     /// the E2 numbers.
     upload: Duration,
@@ -120,7 +114,6 @@ impl GstSession {
             sink_dropped_seen: 0,
             drift_from: None,
             max_drift: None,
-            awaiting_frame: Some(Instant::now()),
             upload: Duration::ZERO,
             uploads: 0,
         }));
@@ -226,7 +219,6 @@ impl Inner {
                         self.on_loaded();
                     } else if let Some(position) = self.seeking.take() {
                         self.events.seeked(position);
-                        self.awaiting_frame = Some(Instant::now());
                     }
                 }
                 Event::DurationChanged => {
@@ -307,7 +299,6 @@ impl Inner {
 
     fn fail(&mut self, error: Error) {
         self.failed = true;
-        self.awaiting_frame = None;
         self.pipeline.set_state(ffi::GST_STATE_NULL);
         self.report(PlaybackState::Failed(error));
     }
@@ -342,9 +333,6 @@ impl Inner {
             .then(|| self.pipeline.display_size())
             .flatten()
             .map(|(width, height)| gpui::size(width, height));
-        if !has_video {
-            self.awaiting_frame = None;
-        }
         let info = MediaInfo {
             duration: self.pipeline.duration(),
             natural_size: size,
@@ -391,7 +379,6 @@ impl Inner {
                 .seeked(self.pipeline.position().unwrap_or_default());
         }
         self.drift_from = Some(Instant::now() + SETTLE);
-        self.awaiting_frame = Some(Instant::now());
     }
 
     fn take_frame(&mut self) {
@@ -406,7 +393,6 @@ impl Inner {
         };
         self.replaced += replaced;
         let Some(frame) = frame else { return };
-        self.awaiting_frame = None;
         if self
             .shown
             .as_ref()
@@ -545,6 +531,12 @@ impl Session for GstSession {
         }
     }
 
+    fn needs_frames(&self) -> bool {
+        // Both preroll (including paused seeks) and playback signal
+        // frame_ready directly from the clocked appsink.
+        false
+    }
+
     fn paint(&mut self, placement: Placement, window: &mut Window, _cx: &mut App) {
         let mut inner = self.inner.borrow_mut();
         if inner.failed {
@@ -554,16 +546,6 @@ impl Session for GstSession {
         inner.take_frame();
         let new_frame = inner.presented != shown;
         let started = Instant::now();
-        for picture in inner.retired.drain(..) {
-            // Frees the old frame's texture; without this every frame
-            // would stay in GPUI's atlas. A video frame's textures belong
-            // to the renderer, which reuses them.
-            if let Picture::Image(image) = picture
-                && let Err(error) = window.drop_image(image)
-            {
-                log(&format!("could not free a frame: {error}"));
-            }
-        }
         match inner.shown.as_ref().map(|(_, picture)| picture) {
             Some(Picture::Image(image)) => {
                 if let Err(error) = window.paint_image(
@@ -583,15 +565,22 @@ impl Session for GstSession {
             }
             None => {}
         }
+        // Upload first. Removing the last tile frees its entire atlas
+        // texture, so dropping the old frame first can force a fresh
+        // texture allocation and clear on every frame.
+        for picture in inner.retired.drain(..) {
+            // Frees the old frame's texture; without this every frame
+            // would stay in GPUI's atlas. A video frame's textures belong
+            // to the renderer, which reuses them.
+            if let Picture::Image(image) = picture
+                && let Err(error) = window.drop_image(image)
+            {
+                log(&format!("could not free a frame: {error}"));
+            }
+        }
         if new_frame {
             inner.upload += started.elapsed();
             inner.uploads += 1;
-        }
-        if inner
-            .awaiting_frame
-            .is_some_and(|since| since.elapsed() < FRAME_WAIT)
-        {
-            window.request_animation_frame();
         }
     }
 }

@@ -265,12 +265,19 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   `paint_surface` on macOS, `paint_image` for CPU frames, moving a DOM
   `<video>` on the web. That keeps `CVPixelBuffer` and browser types out of
   the trait, and it is why a backend written outside the crate can draw
-  frames at all. While the state is `Playing` or `Buffering` the element
+  frames at all. By default, while the state is `Playing` or `Buffering` the element
   asks for a new window frame after every paint, and the session decides
   which decoded frame is due. A session whose platform shows the frames by
   itself says so (`Session::needs_frames` returns `false`, as the web
   backend's does): the window then draws only when something else
   changes, and an app that shows the position redraws on its own timer.
+  A clocked decoder can also return `false` and call `EventSink::frame_ready`
+  from its callback. This wakes the mounted video views without sending a
+  player state change. GStreamer uses that path for playback and preroll,
+  including seeks while paused. It signals only when its single pending
+  picture slot goes from empty to full. A late view takes the newest
+  picture. On the image path the new tile enters the atlas before the old
+  one leaves, so a texture with room for both can stay allocated.
 - **A failure at open is an event too.** When a backend refuses a source
   outright (or no backend is set), the player starts in `Failed` and a
   `StateChanged` with that failure follows once the code that created the
@@ -577,9 +584,12 @@ so on; 0.3.12 is Zed at `d2a4fb6`. gpui-av, gpuicn, Matty and gpui-kit
    rate ignores DoubleScan modes; and our element asks for a frame every
    tick while it waits for the next video frame.
 
-Inside gpui-av, the element already stops asking for frames when the
-backend does not need them (`Session::needs_frames`); idle cost is ours to
-fix and needs no GPUI change.
+GStreamer now drives repaints at picture delivery (2026-12-13,
+[E2 frame pacing](../experiments/e2-gstreamer/frame-pacing/)).
+With a 640×360 Big Buck Bunny excerpt in a GPUI view, median CPU on
+software Vulkan fell from 100.9% to 55.1% of one core and the view drew
+23.8 times a second instead of 58.6 (four dev runs per revision).
+Measuring physical presentation times still needs renderer support.
 
 ## 5. Experiments
 

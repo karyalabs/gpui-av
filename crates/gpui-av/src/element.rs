@@ -113,10 +113,13 @@ impl Element for Video {
         // state at the end of the first frame that does not ask for it,
         // which is how the session also learns that the element left.
         if let Some(global_id) = global_id {
-            window.with_element_state(global_id, |mounted: Option<Mounted>, _| {
+            window.with_element_state(global_id, |mounted: Option<Mounted>, window| {
                 let guard = match (mounted, picture) {
                     (Some(Mounted(Some(guard))), Some(_)) => Some(guard),
-                    (_, Some(_)) => self.player.update(cx, |player, _| player.mount()),
+                    (_, Some(_)) => Some(
+                        self.player
+                            .update(cx, |player, _| player.mount(window.current_view())),
+                    ),
                     (_, None) => None,
                 };
                 ((), Mounted(guard))

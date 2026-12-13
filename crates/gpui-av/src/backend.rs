@@ -241,6 +241,9 @@ pub trait Session: 'static {
     /// media element, a native layer) returns `false`: the window then
     /// draws only when something else changes, and `paint` still runs on
     /// each of those frames to say where the picture goes.
+    ///
+    /// A decoder that knows when a picture is due can also return `false`
+    /// and call [`EventSink::frame_ready`] instead of polling at display rate.
     fn needs_frames(&self) -> bool {
         true
     }
@@ -305,6 +308,8 @@ pub struct Placement {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum BackendEvent {
+    /// A new picture is ready for the views showing this player.
+    FrameReady,
     /// The media's properties are known, or have changed.
     Info(MediaInfo),
     /// The playback state changed.
@@ -331,6 +336,14 @@ impl EventSink {
         // The channel is unbounded, so the only failure is a closed channel,
         // which means nobody is listening any more.
         let _ = self.sender.try_send(event);
+    }
+
+    /// Requests a repaint of mounted video views, including while paused.
+    /// Call when a picture becomes due, after making it available to
+    /// [`Session::paint`]. One wakeup suffices until paint takes the picture.
+    /// This does not emit a player event or notify unrelated observers.
+    pub fn frame_ready(&self) {
+        self.send(BackendEvent::FrameReady);
     }
 
     /// Reports the media's properties.

@@ -22,6 +22,7 @@ struct Log {
     mounted: (usize, usize),
     /// The session shows its frames outside the window, as an overlay does.
     presents_itself: bool,
+    paints: usize,
 }
 
 /// What the scripted session hands out from `mount`.
@@ -109,7 +110,9 @@ impl Session for ScriptedSession {
     fn needs_frames(&self) -> bool {
         !self.log.borrow().presents_itself
     }
-    fn paint(&mut self, _placement: Placement, _window: &mut Window, _cx: &mut App) {}
+    fn paint(&mut self, _placement: Placement, _window: &mut Window, _cx: &mut App) {
+        self.log.borrow_mut().paints += 1;
+    }
 }
 
 impl Drop for ScriptedSession {
@@ -456,4 +459,45 @@ fn a_playing_picture_drawn_in_the_window_asks_for_the_next_frame(cx: &mut TestAp
 #[gpui::test]
 fn a_session_that_presents_itself_asks_for_no_frames(cx: &mut TestAppContext) {
     assert_eq!(frames_asked_for(true, cx), 0);
+}
+
+#[gpui::test]
+fn frame_ready_repaints_a_paused_view_without_a_player_event(cx: &mut TestAppContext) {
+    let (backend, log) = scripted();
+    log.borrow_mut().presents_itself = true;
+    let player = cx.new(|cx| VideoPlayer::with_backend(source(), backend, cx));
+    let events = record_events(&player, cx);
+    let sink = sink(&log);
+    sink.info(MediaInfo {
+        natural_size: Some(size(640, 360)),
+        has_video: true,
+        ..MediaInfo::default()
+    });
+    sink.state(PlaybackState::Paused);
+    cx.run_until_parked();
+    events.borrow_mut().clear();
+    let (stage, cx) = cx.add_window_view(|_, _| Stage {
+        player,
+        shown: true,
+    });
+    cx.run_until_parked();
+    let before = log.borrow().paints;
+    assert!(before > 0);
+    sink.frame_ready();
+    cx.run_until_parked();
+    assert_eq!(log.borrow().paints, before + 1);
+    assert!(events.borrow().is_empty());
+    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
+
+    stage.update(cx, |stage, cx| {
+        stage.shown = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let notifications = Rc::new(std::cell::Cell::new(0));
+    let seen = notifications.clone();
+    let _watch = cx.update(|_, cx| cx.observe(&stage, move |_, _| seen.set(seen.get() + 1)));
+    sink.frame_ready();
+    cx.run_until_parked();
+    assert_eq!(notifications.get(), 0);
 }
