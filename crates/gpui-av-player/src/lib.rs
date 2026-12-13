@@ -60,6 +60,7 @@ pub struct PlayerView {
     audio_only: bool,
     fullscreen: bool,
     overlay: bool,
+    controls_only: bool,
     ticker: Option<Task<()>>,
 }
 
@@ -108,6 +109,7 @@ impl PlayerView {
             adjusting_volume: false,
             fullscreen: false,
             overlay: false,
+            controls_only: false,
             ticker: None,
         };
         this.update_ticker(cx);
@@ -140,6 +142,7 @@ impl PlayerView {
         let player = self.player.read(cx);
         let needed = player.state() == &PlaybackState::Playing
             && (self.audio_only
+                || self.controls_only
                 || self.overlay
                 || player.natural_size().is_none()
                 || player.presenter() == "overlay");
@@ -155,6 +158,7 @@ impl PlayerView {
                         .update(cx, |this, cx| {
                             let player = this.player.read(cx);
                             if this.audio_only
+                                || this.controls_only
                                 || player.natural_size().is_none()
                                 || player.presenter() == "overlay"
                             {
@@ -675,7 +679,34 @@ impl Render for PlayerView {
             .children(status.map(|s| div().pt_1().text_color(rgb(0xd4d5da)).child(s)))
             .child(self.timeline(cx))
             .child(self.controls(window, cx));
+        let view = cx.weak_entity();
+        let previous = self.controls_only;
+        let natural = player.natural_size();
         div()
+            .on_children_prepainted(move |children, window, cx| {
+                // A scrolling parent can leave the timeline visible after
+                // the picture stops driving redraws. Only tick in that strip.
+                let [picture, bar] = children.as_slice() else {
+                    return;
+                };
+                let mask = window.content_mask().bounds;
+                let controls_only = !bar.intersect(&mask).is_empty()
+                    && natural.is_some_and(|size| {
+                        if picture.is_empty() || size.width == 0 || size.height == 0 {
+                            return true;
+                        }
+                        let pixels =
+                            size.map(|n| gpui::DevicePixels(i32::try_from(n).unwrap_or(i32::MAX)));
+                        let fitted = gpui::ObjectFit::Contain.get_bounds(*picture, pixels);
+                        fitted.intersect(&mask).is_empty()
+                    });
+                if controls_only != previous {
+                    let _ = view.update(cx, |this, cx| {
+                        this.controls_only = controls_only;
+                        this.update_ticker(cx);
+                    });
+                }
+            })
             .id("player")
             .w_full()
             .when(!self.audio_only, |root| root.h_full())

@@ -354,3 +354,59 @@ fn narrow_transport_keeps_seek_and_volume_usable(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 }
+
+#[gpui::test]
+fn timeline_ticks_only_while_the_bar_alone_is_visible(cx: &mut TestAppContext) {
+    struct Masked {
+        controls: Entity<PlayerView>,
+        top: f32,
+    }
+    impl Render for Masked {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().relative().overflow_hidden().child(
+                div()
+                    .absolute()
+                    .top(px(self.top))
+                    .w(px(800.))
+                    .h(px(530.))
+                    .child(self.controls.clone()),
+            )
+        }
+    }
+
+    let log = Rc::new(Record::default());
+    let player = cx.new(|cx| {
+        VideoPlayer::with_backend(Source::file("demo.mp4"), Rc::new(Mock(log.clone())), cx)
+    });
+    let controls = cx.new(|cx| PlayerView::new(player, cx));
+    let (parent, cx) = cx.add_window_view(|_, _| Masked {
+        controls: controls.clone(),
+        top: 0.,
+    });
+    cx.simulate_resize(size(px(800.), px(530.)));
+    log.sink
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .state(PlaybackState::Playing);
+    cx.run_until_parked();
+
+    for (top, tick) in [
+        (0., false),
+        (-460., true),
+        (-550., false),
+        (-460., true),
+        (0., false),
+    ] {
+        parent.update(cx, |parent, cx| {
+            parent.top = top;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            controls.read_with(cx, |v, _| v.ticker.is_some()),
+            tick,
+            "top {top}"
+        );
+    }
+}
