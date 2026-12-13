@@ -1,0 +1,129 @@
+diff --git a/crates/gpui-av-gstreamer/src/pipeline.rs b/crates/gpui-av-gstreamer/src/pipeline.rs
+index bab9def..ef4e36c 100644
+--- a/crates/gpui-av-gstreamer/src/pipeline.rs
++++ b/crates/gpui-av-gstreamer/src/pipeline.rs
+@@ -30,11 +30,36 @@ fn video_sink(serial: bool) -> String {
+     )
+ }
+
+-/// A decoded frame, ready to paint.
++/// One owned appsink sample. Only the selected picture is mapped.
+ pub(crate) struct Frame {
+     /// The presentation time, when the stream gave one.
+     pub pts: Option<Duration>,
+-    pub picture: Arc<RenderImage>,
++    sample: *mut c_void,
++    api: &'static Api,
++}
++
++// SAFETY: GstSample is a thread-safe mini-object. We transfer a single
++// owned reference, with no buffer mapping live across the handoff.
++unsafe impl Send for Frame {}
++
++impl Drop for Frame {
++    fn drop(&mut self) {
++        // SAFETY: the pull operation transferred one reference to us.
++        unsafe { (self.api.gst.gst_mini_object_unref)(self.sample) }
++    }
++}
++
++impl Frame {
++    pub fn picture(&self, shared: &Shared) -> Option<Arc<RenderImage>> {
++        let started = std::time::Instant::now();
++        // SAFETY: self holds the sample throughout mapping and copying.
++        let image = unsafe { copy_frame(self.api, self.sample) }?;
++        shared
++            .copy_nanos
++            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
++        shared.copies.fetch_add(1, Ordering::Relaxed);
++        Some(image)
++    }
+ }
+
+ /// What the streaming thread leaves for the main thread.
+@@ -1237,16 +1262,17 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
+         if sample.is_null() {
+             return ffi::GST_FLOW_OK;
+         }
+-        let started = std::time::Instant::now();
+-        let frame = copy_frame(api, sample);
+-        (api.gst.gst_mini_object_unref)(sample);
+-        let Some(frame) = frame else {
+-            return ffi::GST_FLOW_OK;
++        let mut frame = Frame {
++            api,
++            sample,
++            pts: None,
+         };
+-        shared
+-            .copy_nanos
+-            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+-        shared.copies.fetch_add(1, Ordering::Relaxed);
++        let buffer = (api.gst.gst_sample_get_buffer)(sample);
++        if buffer.is_null() {
++            return ffi::GST_FLOW_OK;
++        }
++        let pts = (*buffer).pts;
++        frame.pts = (pts != ffi::GST_CLOCK_TIME_NONE).then(|| Duration::from_nanos(pts));
+         if let Some(pts) = frame.pts {
+             shared
+                 .last_pts
+@@ -1275,7 +1301,7 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
+
+ /// # Safety
+ /// `sample` must be a valid sample.
+-unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Frame> {
++unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Arc<RenderImage>> {
+     let gst = &api.gst;
+     // SAFETY: per the contract; the buffer is unmapped before returning.
+     unsafe {
+@@ -1290,7 +1316,6 @@ unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Frame> {
+         (gst.gst_structure_get_int)(structure, c"height".as_ptr(), &mut height);
+         let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+         let row = width as usize * 4;
+-        let pts = (*buffer).pts;
+         let mut map = ffi::GstMapInfo::default();
+         if (gst.gst_buffer_map)(buffer, &mut map, ffi::GST_MAP_READ) == 0 {
+             return None;
+@@ -1316,13 +1341,10 @@ unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Frame> {
+         };
+         (gst.gst_buffer_unmap)(buffer, &mut map);
+         let image = RgbaImage::from_raw(width, height, pixels?)?;
+-        Some(Frame {
+-            pts: (pts != ffi::GST_CLOCK_TIME_NONE).then(|| Duration::from_nanos(pts)),
+-            picture: Arc::new(RenderImage::new(SmallVec::from_elem(
+-                ImageFrame::new(image),
+-                1,
+-            ))),
+-        })
++        Some(Arc::new(RenderImage::new(SmallVec::from_elem(
++            ImageFrame::new(image),
++            1,
++        ))))
+     }
+ }
+
+diff --git a/crates/gpui-av-gstreamer/src/session.rs b/crates/gpui-av-gstreamer/src/session.rs
+index b1e524e..83457cf 100644
+--- a/crates/gpui-av-gstreamer/src/session.rs
++++ b/crates/gpui-av-gstreamer/src/session.rs
+@@ -409,6 +409,10 @@ impl Inner {
+             // The preroll frame again, as the first sample.
+             return;
+         }
++        let Some(picture) = frame.picture(&self.pipeline.shared) else {
++            self.replaced += 1;
++            return;
++        };
+         self.presented += 1;
+         if self.wants_play
+             && self.seeking.is_none()
+@@ -418,7 +422,7 @@ impl Inner {
+             let drift = position.abs_diff(pts);
+             self.max_drift = Some(self.max_drift.unwrap_or_default().max(drift));
+         }
+-        self.shown = Some((frame.pts, frame.picture));
++        self.shown = Some((frame.pts, picture));
+     }
+
+     fn retire(&mut self, window: &mut Window) {
