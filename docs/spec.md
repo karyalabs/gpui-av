@@ -622,6 +622,18 @@ the control. Preserve ten-bit precision until tone mapping or verified
 extended output. Do not use a native sibling view for inline chat video.
 Require hardware tests before replacing the production path.
 
+### Optional wgpu experiment
+
+The [E10 patch](../patches/) is a checksum-pinned diff against the
+published wgpu renderer. No public player API depends on it. The host
+explicitly opts in with Cargo config. A single spare texture, up to
+8 MiB per atlas, can follow an active replacement. Keep stock as the
+default. Across eight full-player samples per build, CPU went from
+42.24% to 40.09%, RSS from 188.35 to 188.87 MiB and submissions from
+23.88 to 23.85 fps. The repeat showed more median drops with the patch.
+The observed allocation reuse does not establish a general speedup.
+Retest on physical hardware and remove the diff if upstream covers it.
+
 ### Audio-only playback and attachment lifecycle
 
 For a chat list, store one `gpui_av_player::AttachmentPlayer<Id>` in
@@ -666,6 +678,7 @@ question; when it is done, the answer is folded into this spec.
 | E7 | Containers the platform will not open (MKV on AVFoundation and in browsers): our own Rust demuxer feeding VideoToolbox / WebCodecs (Mediabunny on the web), or an optional GStreamer backend on macOS? | The MKV clips in the corpus play on macOS and in Chrome through the chosen path; cost measured. **Path chosen 2026-11-15: remux to fragmented MP4 in pure Rust (`gpui-av-remux`) and keep the platform player, fed through an HLS playlist on macOS and Media Source Extensions on the web.** In the sandbox every frame comes through, decoded video matches the source frame for frame, A/V sync is kept to the millisecond, and 30 MB remux in 0.08 s. In Chromium through MSE every Matroska and WebM clip it has decoders for plays and seeks; the AVFoundation HLS path and Safari and Firefox wait on the Mac check. See `experiments/e7-mkv-remux` |
 | E8 | macOS HDR output | Stock GPUI uses standard range. The extended range experiment required a fork. |
 | E9 | Which renderer boundary should replace the current one? | [Software comparisons and HDR probes](../experiments/e9-renderer/) complete. Physical GPU and HDR display tests remain open. |
+| E10 | Can stock-compatible texture reuse improve the full player? | [Allocation reuse verified](../experiments/e10-texture-reuse/), performance mixed. Opt-in experiment only. |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3

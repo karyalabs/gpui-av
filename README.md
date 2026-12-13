@@ -15,6 +15,10 @@ The workspace uses Rust 1.100.1 and stock `gpui-pre` and
 `gpui-pre-platform` 0.3.16 from crates.io. No GPUI fork is required.
 See the [embedding guide](crates/gpui-av-player/README.md) for version pins.
 
+Start with the standard install. An [optional renderer patch](patches/README.md)
+is available for performance experiments. The [full-player tests](experiments/e10-texture-reuse/)
+found mixed results, including more dropped frames in the repeat.
+
 ## Play attachments in a message list
 
 Use [AttachmentPlayer](crates/gpui-av-player/README.md#attachments) to open
