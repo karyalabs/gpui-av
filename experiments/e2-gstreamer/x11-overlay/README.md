@@ -110,3 +110,43 @@ and host-drawn captions. The measured costs exclude audio hardware.
 Compare the image and child paths on hardware Vulkan. Check a real
 compositor and large frames before selecting a default. Hosts still
 need to opt in because native children cover GPUI content.
+
+## Follow-up — avoid redundant background painting
+
+When the controls are enabled, does it matter that the background for
+the toolbar also covers the entire area behind the opaque picture panel?
+Moving that fill to just the toolbar gives these [measurements](standard.jsonl).
+Both binaries use the standard image presenter with overlays disabled.
+The same 800×530 player, input file, machine and sample interval as above
+were used for four pairs. This compares the player at `3fb8f99` with
+the one background change. The standalone driver samples process CPU.
+Only the pacing harness above collects dropped frames and memory.
+At the same paused seek position, comparing full window captures with
+ImageMagick found zero changed pixels.
+
+| Run | Player CPU % | X server % | Combined % |
+| --- | ---: | ---: | ---: |
+| 1 before | 121.3 | 5.0 | 126.3 |
+| 2 after | 89.6 | 3.7 | 93.3 |
+| 3 after | 88.4 | 3.1 | 91.5 |
+| 4 before | 113.7 | 2.9 | 116.6 |
+| 5 before | 113.5 | 3.0 | 116.5 |
+| 6 after | 84.2 | 2.8 | 87.0 |
+| 7 after | 78.9 | 2.7 | 81.6 |
+| 8 before | 112.5 | 3.0 | 115.5 |
+
+Median player CPU went from 113.6% to 86.3% of one core, a
+24.0% reduction. Median CPU including Xvfb went from
+116.5% to 89.2%. This applies to software Vulkan on this host.
+
+To reproduce with the same settings and dedicated Xvfb as above, build
+the example at both revisions, then run the driver from the new checkout.
+
+```sh
+old=$(mktemp -d)
+git archive 3fb8f99 | tar -x -C "$old"
+(cd "$old" && cargo build --locked --release --target-dir target -p gpui-av-player --example player)
+cargo build --locked --release --target-dir target -p gpui-av-player --example player
+python3 experiments/e2-gstreamer/x11-overlay/controls.py \
+  "$old/target/release/examples/player" "$server" --after target/release/examples/player
+```

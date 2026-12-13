@@ -628,6 +628,11 @@ for the image build and 11.3% with the child, presenting 23.75 and
 from 37.9% to 14.1%. This run used a fresh baseline at `76a02f4`.
 The results cover local X11 without GPU acceleration.
 
+In the same experiment, limiting the control bar's fill to its own
+rectangle reduced median process CPU in the standard 800×530 player
+from 113.6% to 86.3% of a core. The picture area already has its
+own opaque background. This change applies without enabling an overlay.
+
 ## 5. Experiments
 
 Each experiment is a folder under `experiments/` with a README holding the

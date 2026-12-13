@@ -1,0 +1,8 @@
+{"build": "before", "seconds": 10.0020302490002, "cpu_percent": 121.27537807849073, "server_percent": 4.9989850815536165, "combined_percent": 126.27436316004435, "presenter": "image"}
+{"build": "after", "seconds": 10.001176032999865, "cpu_percent": 89.58946398339154, "server_percent": 3.6995649189570083, "combined_percent": 93.28902890234855, "presenter": "image"}
+{"build": "after", "seconds": 10.001005774000078, "cpu_percent": 88.39110985198728, "server_percent": 3.0996882414158486, "combined_percent": 91.49079809340313, "presenter": "image"}
+{"build": "before", "seconds": 10.001106715999867, "cpu_percent": 113.68741803154809, "server_percent": 2.8996790878758882, "combined_percent": 116.58709711942399, "presenter": "image"}
+{"build": "before", "seconds": 10.002258886999698, "cpu_percent": 113.47436742266302, "server_percent": 2.9993224869426416, "combined_percent": 116.47368990960565, "presenter": "image"}
+{"build": "after", "seconds": 10.001271526999972, "cpu_percent": 84.18929510381669, "server_percent": 2.7996440177041295, "combined_percent": 86.98893912152081, "presenter": "image"}
+{"build": "after", "seconds": 10.000845446999847, "cpu_percent": 78.89332998708545, "server_percent": 2.6997717486075, "combined_percent": 81.59310173569295, "presenter": "image"}
+{"build": "before", "seconds": 10.001812704000258, "cpu_percent": 112.4796107759599, "server_percent": 2.9994562873589374, "combined_percent": 115.47906706331882, "presenter": "image"}
