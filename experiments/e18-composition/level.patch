@@ -1,0 +1,10 @@
+--- a/src/shaders.wgsl
++++ b/src/shaders.wgsl
+@@ -1448,5 +1448,6 @@
+ @fragment
+ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
+-    var color = textureSample(t_sprite, s_sprite, input.tile_position);
++    // Modified by gpui-av contributors. Atlas images have exactly one mip level.
++    var color = textureSampleLevel(t_sprite, s_sprite, input.tile_position, 0.0);
+     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
+         return blend_color(color, input.opacity);

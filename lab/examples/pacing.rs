@@ -19,12 +19,16 @@ struct Embedded {
     renders: u64,
     overlay: bool,
     blank_bar: bool,
+    empty: bool,
     controls: Option<Entity<gpui_av_player::PlayerView>>,
 }
 
 impl Render for Embedded {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        if self.empty {
+            return div().size_full().into_any_element();
+        }
         if let Some(controls) = &self.controls {
             return controls.clone().into_any_element();
         }
@@ -43,7 +47,7 @@ impl Render for Embedded {
                             .size_full(),
                     ),
                 )
-                .child(div().flex_none().h(px(77.)).bg(rgb(0x171c23)))
+                .child(div().flex_none().h(px(77.)).bg(rgb(0x131417)))
                 .into_any_element();
         }
         video(&self.player)
@@ -77,8 +81,11 @@ fn main() {
             .nth(2)
             .and_then(|s| s.into_string().ok());
         let lifecycle = mode.as_deref() == Some("--lifecycle");
-        let controls = lifecycle || mode.as_deref() == Some("--controls");
-        let blank_bar = mode.as_deref() == Some("--blank-bar");
+        let profile = matches!(mode.as_deref(), Some("--profile" | "--profile-blank"));
+        let controls = mode.as_deref() == Some("--profile")
+            || lifecycle
+            || mode.as_deref() == Some("--controls");
+        let blank_bar = matches!(mode.as_deref(), Some("--blank-bar" | "--profile-blank"));
         let overlay = mode.as_deref() == Some("--overlay");
         let size = if controls || blank_bar {
             size(px(800.), px(530.))
@@ -112,6 +119,7 @@ fn main() {
                         renders: 0,
                         overlay,
                         blank_bar,
+                        empty: false,
                     }
                 })
             },
@@ -183,6 +191,64 @@ fn main() {
                 "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),
             });
+            if profile {
+                let player = view.read_with(cx, |v, _| v.player.clone());
+                player.update(cx, |p, _| p.pause());
+                let timer = Duration::from_millis;
+                for phase in ["idle", "frozen", "empty"] {
+                    if phase == "empty" {
+                        view.update(cx, |v, cx| {
+                            v.empty = true;
+                            cx.notify();
+                        });
+                    }
+                    cx.background_executor().timer(timer(500)).await;
+                    let still = player.read_with(cx, |p, _| {
+                        assert_eq!(p.state(), &PlaybackState::Paused);
+                        (p.position(), p.stats())
+                    });
+                    let renders = view.read_with(cx, |v, _| v.renders);
+                    let server = server_cpu();
+                    let cpu = metrics::cpu_time().unwrap();
+                    let wall = Instant::now();
+                    // Absolute deadlines avoid accumulating render latency.
+                    // Skip missed deadlines instead of queuing catch-up paints.
+                    let mut requests = 0;
+                    let ticks = if phase == "idle" { 1 } else { 120 };
+                    for tick in 0..ticks {
+                        let deadline =
+                            Duration::from_secs_f64(5. * (tick + 1) as f64 / ticks as f64);
+                        if wall.elapsed() >= deadline {
+                            continue;
+                        }
+                        if phase != "idle" {
+                            window.update(cx, |_, window, _| window.refresh()).unwrap();
+                            requests += 1;
+                        }
+                        cx.background_executor()
+                            .timer(deadline.saturating_sub(wall.elapsed()))
+                            .await;
+                    }
+                    let elapsed = wall.elapsed().as_secs_f64();
+                    let cpu = (metrics::cpu_time().unwrap() - cpu).as_secs_f64();
+                    let server = server_cpu()
+                        .zip(server)
+                        .map(|(end, start)| (end - start) * 100. / elapsed);
+                    let renders = view.read_with(cx, |v, _| v.renders) - renders;
+                    player.read_with(cx, |p, _| {
+                        assert_eq!(p.state(), &PlaybackState::Paused);
+                        assert!(p.position().abs_diff(still.0) < timer(100));
+                        assert_eq!(p.stats().frames_presented, still.1.frames_presented);
+                        assert_eq!(p.stats().frames_dropped, still.1.frames_dropped);
+                    });
+                    row[phase] = json!({
+                        "requests": requests, "renders": renders,
+                        "seconds": elapsed, "cpu_percent": cpu * 100. / elapsed,
+                        "server_percent": server,
+                        "rss_mib": metrics::resident_memory().map(|bytes| bytes as f64 / 1048576.),
+                    });
+                }
+            }
             if lifecycle {
                 row["first_picture_ms"] = json!(first_picture_ms);
                 let player = view.read_with(cx, |v, _| v.player.clone());

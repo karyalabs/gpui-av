@@ -22,11 +22,15 @@ def main():
     modes.add_argument("--controls", action="store_true", help="measure both standard PlayerViews at 800x530")
     modes.add_argument("--isolate-controls", action="store_true",
                        help="compare an empty bar with live controls at the same size")
+    modes.add_argument("--composition", action="store_true",
+                       help="isolate controls, then redraw paused and empty windows at 24 Hz")
     modes.add_argument("--overlay", action="store_true", help="require native presentation on the second build")
     parser.add_argument("--x-server-pid", type=int, help="measure a dedicated Linux X server too")
     args = parser.parse_args()
+    if args.composition:
+        args.isolate_controls = True
     if args.isolate_controls and not args.before.samefile(args.after):
-        parser.error("--isolate-controls needs the same pacing binary in both positions")
+        parser.error("control comparisons need the same pacing binary in both positions")
     env = os.environ.copy()
     if args.x_server_pid:
         env["GPUI_AV_XSERVER_PID"] = str(args.x_server_pid)
@@ -39,7 +43,9 @@ def main():
         binary = getattr(args, name).resolve()
         native = args.overlay and name == "after"
         command = [binary, CLIP] + (["--overlay"] if native else [])
-        if args.isolate_controls:
+        if args.composition:
+            command.append("--profile-blank" if name == "before" else "--profile")
+        elif args.isolate_controls:
             command.append("--blank-bar" if name == "before" else "--controls")
         elif args.lifecycle:
             command.append("--lifecycle")
@@ -58,6 +64,17 @@ def main():
             if run.get("server_percent") is None:
                 raise RuntimeError("missing X server CPU time")
             run["combined_percent"] = run["cpu_percent"] + run["server_percent"]
+        if args.composition:
+            for phase in ("idle", "frozen", "empty"):
+                sample = run[phase]
+                if abs(sample["seconds"] - 5) > .25:
+                    raise RuntimeError(f"unexpected {phase} duration: {sample}")
+                if phase != "idle":
+                    if not 114 <= sample["renders"] <= 126:
+                        raise RuntimeError(f"unmatched redraw cadence: {sample}")
+                    sample["cpu_ms_per_render"] = (
+                        10 * sample["seconds"] * sample["cpu_percent"] / sample["renders"]
+                    )
         results[name].append(run)
         print(json.dumps({"build": name, **run}), flush=True)
     for name, rows in results.items():
@@ -67,6 +84,13 @@ def main():
             if type(value) in (float, int)
             and not (args.isolate_controls and field in ("renders", "view_fps"))
         }
+        if args.composition:
+            for phase in ("idle", "frozen", "empty"):
+                medians[phase] = {
+                    key: statistics.median(row[phase][key] for row in rows)
+                    for key, value in rows[0][phase].items()
+                    if type(value) in (float, int)
+                }
         print(json.dumps({"median": name, **medians}))
 
 

@@ -35,7 +35,7 @@ def archive(offline):
     return data
 
 
-def prepare(destination, offline):
+def prepare(destination, offline, patch=PATCH):
     if destination.exists() or destination.is_symlink():
         raise SystemExit(f"Refusing to overwrite {destination}. Choose a new directory.")
     data = archive(offline)
@@ -45,7 +45,7 @@ def prepare(destination, offline):
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as crate:
             crate.extractall(temporary, filter="data")
         # Apply in a fresh directory, including when it is inside another repository.
-        subprocess.run(["git", "apply", "--no-index", "--directory", PACKAGE, PATCH],
+        subprocess.run(["git", "apply", "--no-index", "--directory", PACKAGE, patch],
                        cwd=temporary, check=True)
         config = "[patch.crates-io]\ngpui-pre-wgpu = { path = " + json.dumps(
             str(destination.resolve()), ensure_ascii=False

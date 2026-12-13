@@ -26,6 +26,18 @@ class PrepareRenderer(unittest.TestCase):
             self.assertIn(b"No verified", result.stderr)
             self.assertFalse(output.exists())
 
+    def test_composition_experiment_does_not_recycle_textures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "shader renderer"
+            script = ROOT / "experiments/e18-composition/prepare.py"
+            subprocess.run([sys.executable, script, dest], check=True)
+            atlas = (dest / "src/wgpu_atlas.rs").read_text()
+            self.assertIn("mip_level_count: 1,", atlas)
+            self.assertNotIn("Modified by gpui-av", atlas)
+            shader = (dest / "src/shaders.wgsl").read_text()
+            self.assertIn("textureSampleLevel(t_sprite, s_sprite, input.tile_position, 0.0)", shader)
+            self.assertEqual((dest / "LICENSE-APACHE").read_bytes(), (ROOT / "patches/LICENSE-APACHE").read_bytes())
+
     def test_build_config_and_overwrite_protection(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "renderer with spaces"
