@@ -1,15 +1,16 @@
-//! A GPUI view with controls for an existing [`VideoPlayer`].
-//!
-//! Create the view once and keep its entity in the host. The host chooses the
-//! backend, source, subtitles and whether to start playback.
+//! Embeddable video and audio controls. Keep the view in your host.
 //!
 //! ```no_run
 //! # use gpui::{App, AppContext, Entity};
-//! # use gpui_av::{Source, VideoPlayer};
-//! # use gpui_av_player::PlayerView;
+//! use gpui_av_player::{PlayerView, Source, audio_player};
 //! # fn create(cx: &mut App, source: Source) -> Entity<PlayerView> {
-//! let player = cx.new(|cx| VideoPlayer::new(source, cx));
-//! cx.new(|cx| PlayerView::new(player, cx))
+//! cx.new(|cx| PlayerView::from_source(source, cx))
+//! # }
+//! # fn listen(cx: &mut App, source: Source) -> Entity<gpui_av_player::VideoPlayer> {
+//! // No window or element required.
+//! let player = audio_player(source, cx);
+//! player.update(cx, |p, _| p.play());
+//! player
 //! # }
 //! ```
 
@@ -22,7 +23,22 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, Stateful, Task,
     Window, div, prelude::*, px, relative, rgb,
 };
-use gpui_av::{PlaybackState, TrackKind, VideoPlayer, captions, video};
+pub use gpui_av::{PlaybackState, Source, VideoPlayer};
+use gpui_av::{TrackKind, captions, video};
+
+/// Open media using the host's configured backend or the platform defaults.
+/// Keep the returned entity alive and call play when ready.
+pub fn media_player(source: Source, cx: &mut App) -> Entity<VideoPlayer> {
+    let backend =
+        gpui_av::default_backend(cx).unwrap_or_else(|| Rc::new(gpui_av_platform::backend()));
+    cx.new(|cx| VideoPlayer::with_backend(source, backend, cx))
+}
+
+/// Open an audio session without creating any view or video element.
+/// The shared transport supports seek, volume, mute, looping and observation.
+pub fn audio_player(source: Source, cx: &mut App) -> Entity<VideoPlayer> {
+    media_player(source.audio_only(), cx)
+}
 
 /// A player that fills its parent and keeps controls below the picture.
 ///
@@ -36,6 +52,7 @@ pub struct PlayerView {
     preview: Option<Duration>,
     volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     adjusting_volume: bool,
+    audio_only: bool,
     fullscreen: bool,
     overlay: bool,
     ticker: Option<Task<()>>,
@@ -59,6 +76,16 @@ enum Command {
 }
 
 impl PlayerView {
+    /// Open an attachment with controls. Store this view once per active attachment.
+    pub fn from_source(source: Source, cx: &mut Context<Self>) -> Self {
+        Self::new(media_player(source, cx), cx)
+    }
+
+    /// A compact audio transport with no picture or captions.
+    pub fn audio(source: Source, cx: &mut Context<Self>) -> Self {
+        Self::from_source(source.audio_only(), cx)
+    }
+
     /// Attach controls without changing the player's current settings.
     pub fn new(player: Entity<VideoPlayer>, cx: &mut Context<Self>) -> Self {
         cx.observe(&player, |this, _, cx| {
@@ -67,6 +94,7 @@ impl PlayerView {
         })
         .detach();
         let mut this = Self {
+            audio_only: player.read(cx).is_audio_only(),
             player,
             focus: cx.focus_handle(),
             timeline: Default::default(),
@@ -84,14 +112,14 @@ impl PlayerView {
     /// Offer a fullscreen button and F/Escape shortcuts for the entire
     /// window. Opt in only when the host wants the player to control it.
     pub fn with_window_fullscreen(mut self) -> Self {
-        self.fullscreen = true;
+        self.fullscreen = !self.audio_only;
         self
     }
 
     /// Permit a rectangular native child above GPUI on local X11.
     /// Use only when no GPUI content needs to cover the picture.
     pub fn with_native_overlay(mut self) -> Self {
-        self.overlay = true;
+        self.overlay = !self.audio_only;
         self
     }
 
@@ -106,7 +134,10 @@ impl PlayerView {
         // overlay preference takes effect at paint, after construction.
         let player = self.player.read(cx);
         let needed = player.state() == &PlaybackState::Playing
-            && (self.overlay || player.natural_size().is_none() || player.presenter() == "overlay");
+            && (self.audio_only
+                || self.overlay
+                || player.natural_size().is_none()
+                || player.presenter() == "overlay");
         if !needed {
             self.ticker = None;
         } else if self.ticker.is_none() {
@@ -118,7 +149,10 @@ impl PlayerView {
                     if this
                         .update(cx, |this, cx| {
                             let player = this.player.read(cx);
-                            if player.natural_size().is_none() || player.presenter() == "overlay" {
+                            if this.audio_only
+                                || player.natural_size().is_none()
+                                || player.presenter() == "overlay"
+                            {
                                 cx.notify();
                             }
                         })
@@ -515,6 +549,9 @@ impl PlayerView {
             (TrackKind::Audio, "Audio", info.audio_track),
             (TrackKind::Text, "CC", info.text_track),
         ] {
+            if self.audio_only && kind == TrackKind::Text {
+                continue;
+            }
             let tracks = info.tracks.iter().filter(|track| track.kind == kind);
             if tracks.clone().count() <= usize::from(kind == TrackKind::Audio) {
                 continue;
@@ -585,25 +622,30 @@ impl Render for PlayerView {
             }
             PlaybackState::Loading => Some("Loading…".into()),
             PlaybackState::Buffering => Some("Buffering…".into()),
-            _ if player.info().has_audio == Some(true) && !player.info().has_video => {
+            _ if !self.audio_only
+                && player.info().has_audio == Some(true)
+                && !player.info().has_video =>
+            {
                 Some("Audio".into())
             }
             _ => None,
         };
-        let picture = div()
-            .id("picture")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(
-                video(&self.player)
-                    .letterbox_color(rgb(0x090b0e))
-                    .prefer_native_overlay(self.overlay)
-                    .size_full(),
-            )
-            .child(captions(&self.player))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| this.run(Command::Toggle, cx)));
+        let picture = (!self.audio_only).then(|| {
+            div()
+                .id("picture")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    video(&self.player)
+                        .letterbox_color(rgb(0x090b0e))
+                        .prefer_native_overlay(self.overlay)
+                        .size_full(),
+                )
+                .child(captions(&self.player))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.run(Command::Toggle, cx)))
+        });
         let bar = div()
             .bg(rgb(0x171c23))
             .flex()
@@ -618,7 +660,8 @@ impl Render for PlayerView {
             .child(self.controls(window, cx));
         div()
             .id("player")
-            .size_full()
+            .w_full()
+            .when(!self.audio_only, |root| root.h_full())
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -650,7 +693,7 @@ impl Render for PlayerView {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
-            .child(picture)
+            .children(picture)
             .child(bar)
     }
 }

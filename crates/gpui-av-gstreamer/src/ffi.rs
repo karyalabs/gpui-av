@@ -47,6 +47,7 @@ pub const GST_MESSAGE_QOS: c_int = 1 << 24;
 /// playbin's `flags`: let the video sink take the decoder's format, since
 /// our own sink bin converts.
 /// playbin shows (burns in) the selected text track.
+pub const GST_PLAY_FLAG_VIDEO: c_uint = 1;
 pub const GST_PLAY_FLAG_TEXT: c_uint = 1 << 2;
 pub const GST_PLAY_FLAG_NATIVE_VIDEO: c_uint = 1 << 6;
 
@@ -299,6 +300,7 @@ pub fn soup_api() -> Result<&'static SoupApi, &'static str> {
 library!(Gst {
     gst_init_check: unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char, *mut *mut GError) -> gboolean,
     gst_version: unsafe extern "C" fn(*mut c_uint, *mut c_uint, *mut c_uint, *mut c_uint),
+    gst_element_factory_get_metadata: unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_char,
     gst_element_factory_make: unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void,
     gst_parse_bin_from_description: unsafe extern "C" fn(*const c_char, gboolean, *mut *mut GError) -> *mut c_void,
     gst_bin_get_by_name: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,

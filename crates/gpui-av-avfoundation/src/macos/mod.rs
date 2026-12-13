@@ -88,7 +88,14 @@ impl Backend for AvFoundationBackend {
             headers: source.headers().to_vec(),
         });
         Ok(Box::new(session::AvSession::new(
-            asset, loader, remuxed, http, events, mtm, cx,
+            asset,
+            loader,
+            remuxed,
+            http,
+            source.is_audio_only(),
+            events,
+            mtm,
+            cx,
         )))
     }
 }

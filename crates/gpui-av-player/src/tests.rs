@@ -7,6 +7,7 @@ use super::*;
 
 #[derive(Default)]
 struct Record {
+    sources: RefCell<Vec<Source>>,
     seeks: RefCell<Vec<Duration>>,
     tracks: RefCell<Vec<(TrackKind, Option<usize>)>>,
     sink: RefCell<Option<EventSink>>,
@@ -18,7 +19,13 @@ impl Backend for Mock {
     fn name(&self) -> &'static str {
         "mock"
     }
-    fn open(&self, _: Source, events: EventSink, _: &mut App) -> Result<Box<dyn Session>, Error> {
+    fn open(
+        &self,
+        source: Source,
+        events: EventSink,
+        _: &mut App,
+    ) -> Result<Box<dyn Session>, Error> {
+        self.0.sources.borrow_mut().push(source);
         events.info(MediaInfo {
             duration: Some(Duration::from_secs(20)),
             natural_size: Some(size(640, 360)),
@@ -192,4 +199,74 @@ fn live_audio_has_a_clock_while_playing_and_no_relative_seek(cx: &mut TestAppCon
     sink.state(PlaybackState::Paused);
     cx.run_until_parked();
     assert!(view.read_with(cx, |view, _| view.ticker.is_none()));
+}
+
+#[gpui::test]
+fn audio_uses_host_backend_and_stays_compact(cx: &mut TestAppContext) {
+    let log = Rc::new(Record::default());
+    cx.update(|cx| gpui_av::set_default_backend(Rc::new(Mock(log.clone())), cx));
+    let source = Source::url("https://example.test/movie.mp4").header("Authorization", "token");
+    let player = cx.update(|cx| audio_player(source.clone(), cx));
+    player.update(cx, |p, _| p.seek(Duration::from_secs(3)));
+    let view = cx.new(|cx| {
+        PlayerView::new(player, cx)
+            .with_window_fullscreen()
+            .with_native_overlay()
+    });
+    view.read_with(cx, |v, _| {
+        assert!(v.audio_only && !v.fullscreen && !v.overlay)
+    });
+    let _compact = cx.new(|cx| PlayerView::audio(source.clone(), cx));
+    let _movie = cx.new(|cx| PlayerView::from_source(source.clone(), cx));
+    let sources = log.sources.borrow();
+    assert_eq!(sources.len(), 3);
+    assert!(sources[0].is_audio_only() && sources[1].is_audio_only());
+    assert_eq!(sources[0].headers(), source.headers());
+    assert!(!sources[2].is_audio_only());
+    assert_eq!(*log.seeks.borrow(), vec![Duration::from_secs(3)]);
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+#[ignore = "requires GStreamer and GPUI_AV_CLIP with at least five seconds of audio"]
+fn audio_plays_and_seeks_without_a_window(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let source = Source::file(std::env::var_os("GPUI_AV_CLIP").expect("GPUI_AV_CLIP"));
+    let player = cx.update(|cx| audio_player(source, cx));
+    player.update(cx, |p, cx| {
+        p.set_muted(true, cx);
+        p.play();
+    });
+    for (step, offset) in [0, 3, 0].into_iter().enumerate() {
+        if step != 0 {
+            player.update(cx, |p, _| p.seek(Duration::from_secs(offset)));
+        }
+        let start = std::time::Instant::now();
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+            let playing = player.read_with(cx, |p, _| {
+                assert!(
+                    !matches!(p.state(), PlaybackState::Failed(_)),
+                    "{:?}",
+                    p.state()
+                );
+                assert!(!p.info().has_video);
+                assert!(p.natural_size().is_none());
+                assert_eq!(p.stats().frames_presented, 0);
+                p.info().has_audio == Some(true)
+                    && p.state() == &PlaybackState::Playing
+                    && p.position() > Duration::from_secs(offset) + Duration::from_millis(150)
+                    && p.position() < Duration::from_secs(offset + 2)
+            });
+            if playing {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "playback stalled"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }

@@ -152,7 +152,7 @@ pub(crate) fn text(video: &JsValue, index: usize) -> Option<String> {
 /// returns it. A text track cannot be removed again, so taking sidecar
 /// subtitles away turns their track off; see [`remove_sidecar`].
 pub(crate) fn add_sidecar(
-    video: &web_sys::HtmlVideoElement,
+    video: &web_sys::HtmlMediaElement,
     subtitles: &Subtitles,
 ) -> Option<JsValue> {
     let add = get(video, "addTextTrack")?

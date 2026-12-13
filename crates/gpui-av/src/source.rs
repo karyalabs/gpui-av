@@ -29,6 +29,7 @@ pub enum Location {
 /// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct Source {
+    audio_only: bool,
     location: Location,
     headers: Vec<(String, String)>,
 }
@@ -39,6 +40,7 @@ impl Source {
         Self {
             location: Location::File(path.into()),
             headers: Vec::new(),
+            audio_only: false,
         }
     }
 
@@ -47,7 +49,19 @@ impl Source {
         Self {
             location: Location::Url(url.into()),
             headers: Vec::new(),
+            audio_only: false,
         }
+    }
+
+    /// Request audio playback without a picture, even for a movie.
+    pub fn audio_only(mut self) -> Self {
+        self.audio_only = true;
+        self
+    }
+
+    /// Whether the host requested only the audio tracks.
+    pub fn is_audio_only(&self) -> bool {
+        self.audio_only
     }
 
     /// Adds a request header, for example `Authorization`. Setting a name

@@ -91,8 +91,15 @@ impl Backend for WebBackend {
                 ));
             }
         };
-        let session = WebSession::open(url, source.headers(), proxy, self.remux_always, events)
-            .map_err(|error| Error::new(ErrorKind::Other, describe(&error)))?;
+        let session = WebSession::open(
+            url,
+            source.headers(),
+            proxy,
+            self.remux_always,
+            source.is_audio_only(),
+            events,
+        )
+        .map_err(|error| Error::new(ErrorKind::Other, describe(&error)))?;
         Ok(Box::new(session))
     }
 }

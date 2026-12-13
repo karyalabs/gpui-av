@@ -11,6 +11,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+gpui-0-3-16 = []
+
 [dependencies]
 gpui.workspace = true
 async-channel.workspace = true
