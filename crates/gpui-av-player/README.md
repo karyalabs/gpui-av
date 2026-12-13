@@ -28,9 +28,9 @@ app's existing GPUI platform and window setup.
 ```toml
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false }
-gpui-av = { git = "https://github.com/karyalabs/gpui-av.git", rev = "d3e31de3ccf2d691fe211a12c00665690ee0fcea" }
-gpui-av-platform = { git = "https://github.com/karyalabs/gpui-av.git", rev = "d3e31de3ccf2d691fe211a12c00665690ee0fcea" }
-gpui-av-player = { git = "https://github.com/karyalabs/gpui-av.git", rev = "d3e31de3ccf2d691fe211a12c00665690ee0fcea" }
+gpui-av = { git = "https://github.com/karyalabs/gpui-av.git", rev = "3fb8f998d3c22e1a0b8ac66ac5e6f976debf64a7" }
+gpui-av-platform = { git = "https://github.com/karyalabs/gpui-av.git", rev = "3fb8f998d3c22e1a0b8ac66ac5e6f976debf64a7" }
+gpui-av-player = { git = "https://github.com/karyalabs/gpui-av.git", rev = "3fb8f998d3c22e1a0b8ac66ac5e6f976debf64a7" }
 ```
 
 To work against a sibling checkout, replace the Git and revision fields
@@ -72,9 +72,6 @@ The controls stay in GPUI. Try it from a checkout with
 ```sh
 cargo run --release -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4" --overlay
 ```
-
-Use a checkout containing the overlay API for this option. The earlier
-Git pin above only has the standard presenter.
 
 ```rust
 let view = cx.new(|cx| PlayerView::new(player.clone(), cx).with_native_overlay());

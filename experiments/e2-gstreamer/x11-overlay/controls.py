@@ -29,11 +29,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("player", type=Path)
     parser.add_argument("x_server_pid", type=int)
+    parser.add_argument("--after", type=Path, help="compare two standard builds with overlays off")
     args = parser.parse_args()
     if hashlib.sha256(CLIP.read_bytes()).hexdigest() != SHA256:
         parser.error("Run scripts/fetch-real-clips.sh --sample")
-    for overlay in [False, True, True, False]:
-        cmd = [args.player.resolve(), CLIP] + (["--overlay"] if overlay else [])
+    for second in [False, True, True, False] * (2 if args.after else 1):
+        overlay = second and not args.after
+        binary = args.after if second and args.after else args.player
+        cmd = [binary.resolve(), CLIP] + (["--overlay"] if overlay else [])
         with subprocess.Popen(cmd) as proc:
             try:
                 time.sleep(4)
@@ -52,6 +55,7 @@ def main():
                     raise RuntimeError("Playback did not advance")
                 print(json.dumps({
                     "presenter": "overlay" if overlay else "image",
+                    "build": "after" if second else "before",
                     "seconds": elapsed,
                     "cpu_percent": player * 100 / elapsed,
                     "server_percent": server * 100 / elapsed,

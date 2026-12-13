@@ -605,6 +605,7 @@ impl Render for PlayerView {
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| this.run(Command::Toggle, cx)));
         let bar = div()
+            .bg(rgb(0x171c23))
             .flex()
             .flex_col()
             .flex_none()
@@ -621,7 +622,6 @@ impl Render for PlayerView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(rgb(0x171c23))
             .text_sm()
             .text_color(rgb(0xf2f4f8))
             .track_focus(&self.focus)
