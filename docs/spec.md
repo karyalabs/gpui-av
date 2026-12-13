@@ -604,6 +604,9 @@ GStreamer now drives repaints at picture delivery (2026-12-13,
 With a 640×360 Big Buck Bunny excerpt in a GPUI view, median CPU on
 software Vulkan fell from 100.9% to 55.1% of one core and the view drew
 23.8 times a second instead of 58.6 (four dev runs per revision).
+With optimized builds in the same setup, median CPU fell from 89.4%
+to 45.2% of one core. The view rendered 23.85 times a second instead
+of 60.49, while both builds presented 23.85 pictures a second.
 Measuring physical presentation times still needs renderer support.
 
 ## 5. Experiments

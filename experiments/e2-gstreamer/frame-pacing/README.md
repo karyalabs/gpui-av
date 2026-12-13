@@ -68,6 +68,58 @@ new run with 15 drops, so this is evidence of less CPU work. Smoothness
 varies across runs. These software renderer results do not
 predict savings on a GPU.
 
+## Optimized builds
+
+We repeated the same eight runs with Cargo's release profile, optimization
+level 2 and 64 codegen units. The two binaries use the same example,
+sample, display, renderer and measurement windows as above. The baseline
+was `007e149`. The second binary was built from `0a35244`, which includes
+#56. The optional control view added in #57 is absent from the harness.
+These measurements cover an embedded video, without the cost of controls.
+
+To reproduce from the repository root, use a fresh directory for each
+revision and build with identical settings. Run on a desktop with the
+same sample downloaded as above.
+
+```sh
+base=$(mktemp -d)
+after=$(mktemp -d)
+git archive 007e149 | tar -x -C "$base"
+git archive 0a35244 | tar -x -C "$after"
+mkdir -p "$base/lab/examples"
+cp "$after/lab/examples/pacing.rs" "$base/lab/examples/"
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64
+for dir in "$base" "$after"; do
+  (cd "$dir" && cargo build --locked --release --target-dir target \
+    -p gpui-av-lab --example pacing)
+done
+python3 experiments/e2-gstreamer/frame-pacing/compare.py \
+  "$base/target/release/examples/pacing" "$after/target/release/examples/pacing"
+```
+
+| Build | CPU, % of one core | View renders/s | Video fps | Presented | Dropped | RSS, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| before 1 | 92.6 | 58.80 | 23.70 | 237 | 2 | 192.9 |
+| after 2 | 48.2 | 23.90 | 23.90 | 239 | 0 | 178.6 |
+| after 3 | 44.4 | 23.80 | 23.80 | 238 | 1 | 178.2 |
+| before 4 | 88.6 | 60.70 | 23.80 | 238 | 2 | 192.4 |
+| before 5 | 84.7 | 60.69 | 23.90 | 239 | 2 | 192.3 |
+| after 6 | 44.2 | 23.90 | 23.90 | 239 | 1 | 178.6 |
+| after 7 | 45.9 | 23.70 | 23.70 | 237 | 2 | 178.0 |
+| before 8 | 90.2 | 60.30 | 23.90 | 239 | 1 | 192.8 |
+| **before median** | 89.4 | 60.49 | 23.85 | 238.5 | 2 | 192.6 |
+| **after median** | 45.2 | 23.85 | 23.85 | 238.5 | 1 | 178.4 |
+
+Median CPU fell 49.5% and view renders fell 60.6%. Both builds
+presented a median of 23.85 pictures per second. Dropped frames
+ranged from one to two before and zero to two after. The small
+difference in drops needs a longer test to establish a trend.
+These results apply to software Vulkan on this Linux host.
+
+Raw comparison output includes exact elapsed times and unrounded
+measurements for [development](dev.jsonl) and [release](release.jsonl).
+
 ## Next
 
 Measure on hardware Vulkan and with the experimental NV12 presenter.
