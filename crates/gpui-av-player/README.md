@@ -20,16 +20,24 @@ You can also pass a file or URL of your own.
 
 ## Embed in a desktop app
 
-The crates are unpublished. For a sibling checkout add these dependencies
-to the app's Cargo.toml. Use the same GPUI snapshot in the host.
+The crates are unpublished. For an existing GPUI app, pin all three
+crates to the same Git revision. This combination was tested in a
+separate Linux application with stock `gpui-pre` 0.3.12. Keep your
+app's existing GPUI platform and window setup.
 
 ```toml
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false }
-gpui-av = { path = "../gpui-av/crates/gpui-av" }
-gpui-av-platform = { path = "../gpui-av/crates/gpui-av-platform" }
-gpui-av-player = { path = "../gpui-av/crates/gpui-av-player" }
+gpui-av = { git = "https://github.com/karyalabs/gpui-av.git", rev = "d3e31de3ccf2d691fe211a12c00665690ee0fcea" }
+gpui-av-platform = { git = "https://github.com/karyalabs/gpui-av.git", rev = "d3e31de3ccf2d691fe211a12c00665690ee0fcea" }
+gpui-av-player = { git = "https://github.com/karyalabs/gpui-av.git", rev = "d3e31de3ccf2d691fe211a12c00665690ee0fcea" }
 ```
+
+To work against a sibling checkout, replace the Git and revision fields
+on **all three** dependencies with the corresponding local paths, such
+as `gpui-av-player = { path = "../gpui-av/crates/gpui-av-player" }`.
+Mixing sources can create two distinct `VideoPlayer` types. Check for
+duplicates with `cargo tree -d`.
 
 Call `gpui_av_platform::init(cx)` once at startup. In the parent constructor,
 create the entities once and retain the view as a field.
