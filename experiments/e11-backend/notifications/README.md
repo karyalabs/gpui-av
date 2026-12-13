@@ -102,3 +102,20 @@ and [futures-lite](https://docs.rs/futures-lite/2.6.1/futures_lite/future/fn.or.
 supply registration and timer selection. Both manifests offer MIT or
 Apache-2.0. These are existing locked dependencies, now referenced directly
 by the Linux backend. No third-party code was copied.
+
+## Follow-up on retained memory
+
+Repeat the notification build's 100-cycle run in a new process with
+`MALLOC_ARENA_MAX=2` set for that command only. glibc then limits the
+number of independent memory allocation pools (arenas). See the
+[glibc allocation tunables](https://sourceware.org/glibc/manual/latest/html_node/Memory-Allocation-Tunables.html).
+The [diagnostic run](two-arenas.jsonl) held 28 descriptors throughout.
+Its median post-release RSS in successive blocks of 20 was 73.87,
+74.19, 73.96, 74.61 and 74.77 MiB, versus 108.14 MiB for the last
+20 with defaults. Warm time to reach 100 ms was 151 ms in both runs.
+
+Allocator retention is a plausible contributor to growth. This single
+diagnostic cannot exclude leaks. Changing the host process allocator
+can increase contention across an entire app. gpui-av leaves this
+setting alone. Profile decoder worker reuse and peak live allocations
+next, with the default allocator. Do not count this as a product saving.

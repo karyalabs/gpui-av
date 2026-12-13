@@ -17,7 +17,9 @@
 #![forbid(unsafe_code)]
 
 mod attachments;
+mod icons;
 pub use attachments::AttachmentPlayer;
+use icons::{Icon, control};
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -305,9 +307,11 @@ impl PlayerView {
         let player = self.player.read(cx);
         let level = player.volume();
         let bounds = self.volume_bounds.clone();
-        let color = rgb(if player.muted() { 0x798591 } else { 0xe5edf5 });
+        let color = rgb(if player.muted() { 0x888a91 } else { 0xe5edf5 });
         div()
-            .w(px(78.))
+            .flex_1()
+            .min_w(px(26.))
+            .max_w(px(80.))
             .h(px(30.))
             .flex()
             .items_center()
@@ -316,6 +320,10 @@ impl PlayerView {
             .id("volume")
             .role(Role::Slider)
             .aria_label("Volume")
+            .tooltip(move |_, cx| {
+                cx.new(|_| icons::Hint(format!("{:.0}%", level * 100.).into()))
+                    .into()
+            })
             .aria_numeric_value(level.into())
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(1.)
@@ -341,7 +349,7 @@ impl PlayerView {
                     .relative()
                     .h(px(4.))
                     .rounded_full()
-                    .bg(rgb(0x39404a))
+                    .bg(rgb(0x34353a))
                     .child(div().w(relative(level)).h_full().rounded_full().bg(color))
                     .child(
                         div()
@@ -359,40 +367,24 @@ impl PlayerView {
     fn button(
         id: &'static str,
         label: impl Into<gpui::SharedString>,
+        icon: Icon,
         command: Command,
         selected: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let label = label.into();
-        div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .px_2()
-            .h(px(30.))
-            .rounded_md()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .when(selected, |button| {
-                button.bg(rgb(0x244440)).text_color(rgb(0x89edd7))
-            })
-            .hover(move |style| {
-                style.bg(rgb(if matches!(command, Command::Toggle) {
-                    0xabf5e4
-                } else {
-                    0x343b45
-                }))
-            })
-            .child(label)
+        control(id, label, icon, selected)
             .on_click(cx.listener(move |this, _, _, cx| this.run(command, cx)))
     }
 
     fn timeline(&self, cx: &Context<Self>) -> Div {
         let player = self.player.read(cx);
         let position = self.preview.unwrap_or_else(|| player.position());
+        // Keep the rail stationary when a clock crosses a digit boundary.
+        let clock_width = if player.duration().is_some_and(|d| d.as_secs() >= 3600) {
+            px(70.)
+        } else {
+            px(46.)
+        };
         let row = div()
             .flex()
             .flex_none()
@@ -400,19 +392,8 @@ impl PlayerView {
             .gap_3()
             .h(px(26.))
             .text_xs()
-            .text_color(rgb(0xc2cbd5))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(
-                        if player.duration().is_some_and(|d| d.as_secs() >= 3600) {
-                            60.
-                        } else {
-                            36.
-                        },
-                    ))
-                    .child(clock(position)),
-            );
+            .text_color(rgb(0xd4d5da))
+            .child(div().flex_none().w(clock_width).child(clock(position)));
         let Some(duration) = player.duration().filter(|d| !d.is_zero()) else {
             return row;
         };
@@ -420,16 +401,16 @@ impl PlayerView {
         let progress = fraction(position);
         let bounds = self.timeline.clone();
         let color = if self.preview.is_some() {
-            rgb(0xffcd82)
+            rgb(0xffdbab)
         } else {
-            rgb(0x80e8cf)
+            rgb(0xffac58)
         };
         let rail = div()
             .relative()
             .w_full()
-            .h(px(5.))
+            .h(px(4.))
             .rounded_full()
-            .bg(rgb(0x39404a))
+            .bg(rgb(0x34353a))
             .children(player.buffered().into_iter().filter_map(|range| {
                 let start = fraction(range.start);
                 let width = fraction(range.end) - start;
@@ -440,7 +421,7 @@ impl PlayerView {
                         .w(relative(width))
                         .h_full()
                         .rounded_full()
-                        .bg(rgb(0x626d7a))
+                        .bg(rgb(0x646569))
                 })
             }))
             .child(
@@ -455,9 +436,9 @@ impl PlayerView {
                 div()
                     .absolute()
                     .left(relative(progress))
-                    .ml(px(-6.))
-                    .top(px(-3.5))
-                    .size(px(12.))
+                    .ml(px(-5.))
+                    .top(px(-3.))
+                    .size(px(10.))
                     .rounded_full()
                     .bg(color),
             );
@@ -495,7 +476,13 @@ impl PlayerView {
                 )
                 .child(rail),
         )
-        .child(clock(duration))
+        .child(
+            div()
+                .flex_none()
+                .w(clock_width)
+                .text_right()
+                .child(format!("−{}", clock(duration.saturating_sub(position)))),
+        )
     }
 
     fn controls(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -504,49 +491,64 @@ impl PlayerView {
             player.state(),
             PlaybackState::Playing | PlaybackState::Buffering
         );
-        let action = match player.state() {
-            PlaybackState::Ended => "Replay",
-            _ if playing => "Pause",
-            _ => "Play",
+        let (action, icon) = match player.state() {
+            PlaybackState::Ended => ("Replay", Icon::Replay),
+            _ if playing => ("Pause", Icon::Pause),
+            _ => ("Play", Icon::Play),
         };
-        let mut row = div()
+        let seekable = player.duration().is_some_and(|d| !d.is_zero());
+        let transport = div()
             .flex()
-            .flex_wrap()
+            .flex_none()
             .items_center()
             .gap_1()
-            .child(
-                Self::button("play", action, Command::Toggle, false, cx)
-                    .w(px(68.))
-                    .bg(rgb(0x80e8cf))
-                    .text_color(rgb(0x112722)),
-            )
-            .when(player.duration().is_some_and(|d| !d.is_zero()), |row| {
-                row.child(
-                    Self::button("back", "−5 s", Command::SeekBy(-5), false, cx)
-                        .aria_label("Back five seconds"),
-                )
-                .child(
-                    Self::button("forward", "+5 s", Command::SeekBy(5), false, cx)
-                        .aria_label("Forward five seconds"),
-                )
+            .when(seekable, |row| {
+                row.child(Self::button(
+                    "back",
+                    "Back five seconds",
+                    Icon::Back,
+                    Command::SeekBy(-5),
+                    false,
+                    cx,
+                ))
             })
+            .child(Self::button(
+                "play",
+                action,
+                icon,
+                Command::Toggle,
+                false,
+                cx,
+            ))
+            .when(seekable, |row| {
+                row.child(Self::button(
+                    "forward",
+                    "Forward five seconds",
+                    Icon::Forward,
+                    Command::SeekBy(5),
+                    false,
+                    cx,
+                ))
+            });
+        let volume = div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .gap_1()
             .child(Self::button(
                 "mute",
                 if player.muted() { "Unmute" } else { "Mute" },
+                if player.muted() {
+                    Icon::Muted
+                } else {
+                    Icon::Sound
+                },
                 Command::Mute,
                 player.muted(),
                 cx,
             ))
-            .child(self.volume(cx))
-            .child(
-                div()
-                    .text_xs()
-                    .text_center()
-                    .text_color(rgb(0xc2cbd5))
-                    .w(px(42.))
-                    .child(format!("{:.0}%", player.volume() * 100.)),
-            )
-            .child(div().flex_1());
+            .child(self.volume(cx));
+        let mut row = div().flex().flex_1().items_center().justify_end();
         let info = player.info();
         for (kind, name, current) in [
             (TrackKind::Audio, "Audio", info.audio_track),
@@ -580,36 +582,48 @@ impl PlayerView {
             row = row.child(Self::button(
                 name,
                 format!("{name} {value}"),
+                if kind == TrackKind::Text {
+                    Icon::Captions
+                } else {
+                    Icon::Audio
+                },
                 Command::Next(kind),
                 kind == TrackKind::Text && selected.is_some(),
                 cx,
             ));
         }
-        row.child(Self::button(
-            "loop",
-            "Loop",
-            Command::Loop,
-            player.looping(),
-            cx,
-        ))
-        .when(self.fullscreen, |row| {
-            row.child(
-                div()
-                    .id("fullscreen")
-                    .role(Role::Button)
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(0x343b45)))
-                    .child(if window.is_fullscreen() {
-                        "Exit full screen"
-                    } else {
-                        "Full screen"
-                    })
-                    .on_click(|_, window, _| window.toggle_fullscreen()),
-            )
-        })
+        let options = row
+            .child(Self::button(
+                "loop",
+                if player.looping() {
+                    "Disable loop"
+                } else {
+                    "Loop"
+                },
+                Icon::Repeat,
+                Command::Loop,
+                player.looping(),
+                cx,
+            ))
+            .when(self.fullscreen, |row| {
+                let (label, icon) = if window.is_fullscreen() {
+                    ("Exit full screen", Icon::Collapse)
+                } else {
+                    ("Full screen", Icon::Expand)
+                };
+                row.child(
+                    control("fullscreen", label, icon, false)
+                        .on_click(|_, window, _| window.toggle_fullscreen()),
+                )
+            });
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_wrap()
+            .child(volume)
+            .child(transport)
+            .child(options)
     }
 }
 
@@ -650,15 +664,15 @@ impl Render for PlayerView {
                 .on_click(cx.listener(|this, _, _, cx| this.run(Command::Toggle, cx)))
         });
         let bar = div()
-            .bg(rgb(0x171c23))
+            .bg(rgb(0x131417))
             .flex()
             .flex_col()
             .flex_none()
             .px_4()
-            .pt_1()
-            .pb_3()
-            .gap_1()
-            .children(status.map(|s| div().pt_1().text_color(rgb(0xc2cbd5)).child(s)))
+            .pt(px(3.))
+            .pb(px(9.))
+            .gap(px(3.))
+            .children(status.map(|s| div().pt_1().text_color(rgb(0xd4d5da)).child(s)))
             .child(self.timeline(cx))
             .child(self.controls(window, cx));
         div()

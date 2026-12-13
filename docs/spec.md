@@ -26,7 +26,9 @@ Work in this order. Close an item with linked measurements or tests.
    reduced paused CPU for both video and audio. The 20 ms timer remains
    for captions and fallback. Seek, error and timed cue probes passed.
    The 100-cycle teardown probe checks handle release, RSS and descriptors.
-   Keep profiling cold startup and retained memory. The combined E11
+   Keep profiling cold startup and retained memory. Limiting glibc arenas
+   in one diagnostic flattened the growth over 100 opens. Do not change
+   host allocator settings in the library. The combined E11
    changes measured 35.51% CPU in the full player with no RSS win.
 3. [ ] Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
@@ -44,7 +46,8 @@ Work in this order. Close an item with linked measurements or tests.
    authenticated streaming, cancellation, bad input and offline recovery
    through each available backend. Include real audio output, first paint,
    p95 seek-to-picture and sync after seek. Publish failures by platform.
-6. [ ] Redesign the shared controls. Keep the picture unobstructed, with
+6. [ ] [Shared control design](../experiments/e12-transport/README.md)
+   has an initial implementation. Keep the picture unobstructed, with
    a thin seek rail, buffered range, clear play target, aligned elapsed
    and remaining time, and secondary actions in overflow at narrow widths.
    Audio gets a single compact transport with no video canvas. Validate
@@ -395,7 +398,11 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   The timeline previews the requested time and commits one seek on
   release. Native pictures drive updates. Audio-only playback and the
   browser overlay use a 250 ms timer while playing. Shortcuts are local
-  to the focused view. Window fullscreen is opt-in.
+  to the focused view. Window fullscreen is opt-in. The shared video
+  and audio strip now has embedded icons, a central play target, named
+  actions and fixed-width elapsed and remaining clocks. Extra tracks
+  wrap on small screens. Validate screen reader output and the cost of
+  rendering icons on a real GPU before closing the design milestone.
 - **The lab (L0, first part).** `lab/` is `gpui-av-lab`: a clip list (files,
   folders and URLs from the command line, plus built-in patterns), a
   backend switcher, the player with transport buttons, and a stats panel.
