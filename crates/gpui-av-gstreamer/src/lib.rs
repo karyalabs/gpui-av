@@ -148,8 +148,8 @@ mod native {
             };
             let colorimetry = colorimetry.as_deref();
             let pipeline = match &proxy {
-                Some(proxy) => Pipeline::new(api, proxy.url(), &[], colorimetry)?,
-                None => Pipeline::new(api, &uri, source.headers(), colorimetry)?,
+                Some(proxy) => Pipeline::new(api, proxy.url(), &[], colorimetry, events.clone())?,
+                None => Pipeline::new(api, &uri, source.headers(), colorimetry, events.clone())?,
             };
             Ok(Box::new(GstSession::new(pipeline, proxy, events, cx)))
         }

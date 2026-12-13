@@ -219,7 +219,7 @@ impl Chain {
                 }
                 this.events.state(state);
             }
-            BackendEvent::Seeked(_) => this.events.send(event),
+            BackendEvent::FrameReady | BackendEvent::Seeked(_) => this.events.send(event),
         }
     }
 

@@ -1,9 +1,9 @@
 use std::any::Any;
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gpui::{App, Context, EventEmitter, SharedString, Size, Task, Window};
+use gpui::{App, Context, EntityId, EventEmitter, SharedString, Size, Task, Window};
 
 use crate::backend::{
     Backend, BackendEvent, EventSink, Placement, Session, Stats, default_backend,
@@ -93,6 +93,9 @@ pub struct VideoPlayer {
     looping: bool,
     /// The sidecar subtitles set with `set_subtitles`.
     subtitles: Option<Subtitles>,
+    // The element owns the strong reference for exactly as long as it
+    // shows a picture. A frame must not wake a hidden player or its controls.
+    views: Vec<Weak<EntityId>>,
     _events: Option<Task<()>>,
 }
 
@@ -149,6 +152,7 @@ impl VideoPlayer {
             muted: false,
             looping: false,
             subtitles: None,
+            views: Vec::new(),
             _events: Some(pump),
         }
     }
@@ -179,6 +183,7 @@ impl VideoPlayer {
             muted: false,
             looping: false,
             subtitles: None,
+            views: Vec::new(),
             _events: Some(announce),
         }
     }
@@ -189,6 +194,11 @@ impl VideoPlayer {
             return;
         }
         match event {
+            BackendEvent::FrameReady => {
+                for view in self.views.iter().filter_map(Weak::upgrade) {
+                    App::notify(cx, *view);
+                }
+            }
             BackendEvent::Info(info) => {
                 if self.info != info {
                     self.info = info;
@@ -418,8 +428,12 @@ impl VideoPlayer {
             .is_some_and(|session| session.needs_frames())
     }
 
-    pub(crate) fn mount(&mut self) -> Option<Box<dyn Any>> {
-        self.session.as_mut().and_then(|session| session.mount())
+    pub(crate) fn mount(&mut self, view: EntityId) -> Box<dyn Any> {
+        let view = Rc::new(view);
+        self.views.retain(|old| old.strong_count() != 0);
+        self.views.push(Rc::downgrade(&view));
+        let guard = self.session.as_mut().and_then(|session| session.mount());
+        Box::new((view, guard))
     }
 
     pub(crate) fn paint(&mut self, placement: Placement, window: &mut Window, cx: &mut App) {

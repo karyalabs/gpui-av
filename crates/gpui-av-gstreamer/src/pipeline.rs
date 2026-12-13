@@ -87,8 +87,8 @@ pub(crate) struct Frames {
 }
 
 /// Shared between the appsink's callbacks and the session.
-#[derive(Default)]
 pub(crate) struct Shared {
+    events: gpui_av::EventSink,
     pub frames: Mutex<Frames>,
     /// Time spent copying frames out of GStreamer, and how many, for the
     /// copy cost in E2.
@@ -191,6 +191,7 @@ impl Pipeline {
         uri: &str,
         headers: &[(String, String)],
         colorimetry: Option<&str>,
+        events: gpui_av::EventSink,
     ) -> Result<Self, Error> {
         let local = uri.starts_with("file:");
         let uri = c_string(uri)?;
@@ -310,7 +311,14 @@ impl Pipeline {
                 );
             }
 
-            let shared = Arc::new(Shared::default());
+            let shared = Arc::new(Shared {
+                events,
+                frames: Mutex::default(),
+                copy_nanos: AtomicU64::new(0),
+                copies: AtomicU64::new(0),
+                last_pts: AtomicU64::new(0),
+                video_ended: AtomicBool::new(false),
+            });
             let callbacks = ffi::GstAppSinkCallbacks {
                 eos: Some(on_eos),
                 new_preroll: Some(on_preroll),
@@ -1106,6 +1114,12 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             if old.pts != frames.latest.as_ref().and_then(|frame| frame.pts) {
                 frames.replaced += 1;
             }
+        } else {
+            // sync=true delivers the picture at its presentation time.
+            // Only the empty-to-full transition needs a wakeup. A slow
+            // or hidden view keeps just the newest picture and one wakeup.
+            drop(frames);
+            shared.events.frame_ready();
         }
         ffi::GST_FLOW_OK
     }
