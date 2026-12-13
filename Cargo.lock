@@ -2044,6 +2044,7 @@ dependencies = [
  "gpui-av",
  "gpui-av-gstreamer",
  "gpui-av-platform",
+ "gpui-av-player",
  "gpui-av-web",
  "gpui-pre",
  "gpui-pre-platform",

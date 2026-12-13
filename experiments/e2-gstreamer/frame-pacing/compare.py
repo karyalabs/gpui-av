@@ -17,7 +17,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
-    parser.add_argument("--overlay", action="store_true", help="require native presentation on the second build")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--controls", action="store_true", help="measure both standard PlayerViews at 800x530")
+    modes.add_argument("--overlay", action="store_true", help="require native presentation on the second build")
     parser.add_argument("--x-server-pid", type=int, help="measure a dedicated Linux X server too")
     args = parser.parse_args()
     env = os.environ.copy()
@@ -32,11 +34,13 @@ def main():
         binary = getattr(args, name).resolve()
         native = args.overlay and name == "after"
         command = [binary, CLIP] + (["--overlay"] if native else [])
+        if args.controls:
+            command.append("--controls")
         raw = subprocess.check_output(command, env=env, timeout=45)
         run = json.loads(raw)
         if run["backend"] != "gstreamer" or abs(run["media_seconds"] - 10) > 0.5:
             raise RuntimeError(f"unexpected playback: {run}")
-        if args.overlay and run.get("presenter") != ("overlay" if native else "image"):
+        if (args.controls or args.overlay) and run.get("presenter") != ("overlay" if native else "image"):
             raise RuntimeError(f"unexpected presenter: {run}")
         if args.x_server_pid:
             if run.get("server_percent") is None:

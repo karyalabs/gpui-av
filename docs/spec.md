@@ -633,6 +633,13 @@ rectangle reduced median process CPU in the standard 800×530 player
 from 113.6% to 86.3% of a core. The picture area already has its
 own opaque background. This change applies without enabling an overlay.
 
+The [default player benchmark](../experiments/e2-gstreamer/default-player/)
+then measured painting only the bars around the picture and limiting
+libav H.264 decoding to one thread for known local SD MP4s. In four
+pairs on software Vulkan, median process CPU fell from 91.1% to 61.1%
+of one core and RSS from 195.5 to 185.8 MiB. Median drops rose from
+1 to 3.5 per ten seconds. Larger and unknown sizes keep decoder defaults.
+
 ## 5. Experiments
 
 Each experiment is a folder under `experiments/` with a README holding the
