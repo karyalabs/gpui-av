@@ -18,6 +18,8 @@ use smallvec::SmallVec;
 
 use crate::ffi::{self, Api, GstMessage};
 
+mod diagnostics;
+
 /// Convert on the streaming thread for small AVC frames. Larger or
 /// unknown streams keep automatic parallelism. Both branches apply the
 /// same rotation tags, clock and backpressure policy.
@@ -240,6 +242,10 @@ impl Pipeline {
             }
             let playbin = (gst.gst_object_ref_sink)(playbin);
             let playbin_ref = Object(playbin);
+            let stats = std::env::var_os("GPUI_AV_GSTREAMER_STATS").is_some();
+            if stats {
+                diagnostics::watch_decoders(api, playbin);
+            }
             let serial = video.is_some_and(small_avc);
             if serial {
                 (gobject.g_signal_connect_data)(
@@ -323,6 +329,18 @@ impl Pipeline {
                     ));
                 }
                 let sink = Object((gst.gst_bin_get_by_name)(bin, c"sink".as_ptr()));
+                if stats && !sink.0.is_null() {
+                    diagnostics::watch_pad(
+                        api,
+                        sink.0,
+                        c"sink",
+                        if planar {
+                            "appsink-i420-or-bgra"
+                        } else {
+                            "appsink-bgra"
+                        },
+                    );
+                }
                 // Takes the bin's floating reference.
                 (gobject.g_object_set)(playbin, c"video-sink".as_ptr(), bin, ptr::null::<c_void>());
                 (Some(sink), colour)

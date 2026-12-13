@@ -1,0 +1,19 @@
+{
+  "frames": [
+    1440,
+    1440
+  ],
+  "identical_frames": 1440,
+  "samples_per_channel": [
+    1325095,
+    1325056
+  ],
+  "left_channel_offsets_samples": [
+    1024,
+    1024,
+    1024,
+    1024
+  ],
+  "overlap_samples_per_channel": 1324071,
+  "aligned_rms_error": 8.801435435200208e-06
+}
