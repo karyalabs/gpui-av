@@ -18,14 +18,19 @@ struct Embedded {
     player: Entity<VideoPlayer>,
     renders: u64,
     overlay: bool,
+    controls: Option<Entity<gpui_av_player::PlayerView>>,
 }
 
 impl Render for Embedded {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        if let Some(controls) = &self.controls {
+            return controls.clone().into_any_element();
+        }
         video(&self.player)
             .prefer_native_overlay(self.overlay)
             .size_full()
+            .into_any_element()
     }
 }
 
@@ -49,7 +54,14 @@ fn main() {
     let path = std::env::args_os().nth(1).expect("pass the path to a film");
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_av_platform::init(cx);
-        let bounds = Bounds::centered(None, size(px(640.), px(360.)), cx);
+        let controls =
+            std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--controls"));
+        let size = if controls {
+            size(px(800.), px(530.))
+        } else {
+            size(px(640.), px(360.))
+        };
+        let bounds = Bounds::centered(None, size, cx);
         let window = cx
             .open_window(
                 WindowOptions {
@@ -63,10 +75,17 @@ fn main() {
                         player.set_muted(true, cx);
                         player.play();
                     });
+                    let controls = controls.then(|| {
+                        cx.new(|cx| {
+                            gpui_av_player::PlayerView::new(player.clone(), cx)
+                                .with_window_fullscreen()
+                        })
+                    });
                     cx.new(|cx| {
                         cx.observe(&player, |_, _, cx| cx.notify()).detach();
                         Embedded {
                             player,
+                            controls,
                             renders: 0,
                             overlay: std::env::args_os().nth(2).as_deref()
                                 == Some(std::ffi::OsStr::new("--overlay")),
@@ -115,11 +134,11 @@ fn main() {
                     "media_seconds": (end_position - position).as_secs_f64(),
                     "cpu_percent": cpu.as_secs_f64() * 100. / elapsed,
                     "rss_mib": metrics::resident_memory().map(|bytes| bytes as f64 / 1048576.),
-                    "renders": end_renders - renders,
+                    "renders": (!controls).then_some(end_renders - renders),
                     "presented": shown,
                     "dropped": end.frames_dropped - start.frames_dropped,
                     "video_fps": shown as f64 / elapsed,
-                    "view_fps": (end_renders - renders) as f64 / elapsed,
+                    "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 })
             );
             cx.update(|cx| cx.quit());

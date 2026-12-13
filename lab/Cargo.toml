@@ -72,4 +72,5 @@ gpui-platform = { workspace = true, features = ["x11", "wayland"] }
 gpui-platform = { workspace = true, features = ["runtime_shaders"] }
 
 [dev-dependencies]
+gpui-av-player = { path = "../crates/gpui-av-player" }
 gpui = { workspace = true, features = ["test-support"] }

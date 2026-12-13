@@ -595,9 +595,9 @@ impl Render for PlayerView {
             .relative()
             .flex_1()
             .min_h_0()
-            .bg(rgb(0x090b0e))
             .child(
                 video(&self.player)
+                    .letterbox_color(rgb(0x090b0e))
                     .prefer_native_overlay(self.overlay)
                     .size_full(),
             )

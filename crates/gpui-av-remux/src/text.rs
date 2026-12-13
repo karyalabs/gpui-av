@@ -99,6 +99,24 @@ pub struct Mp4Colour {
 /// GStreamer 1.24's MP4 demuxer drops its full-range flag, and its caps
 /// then win over the right ones from the H.264 or HEVC parser.
 pub fn mp4_video_colour<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Mp4Colour>> {
+    Ok(mp4_video_info(reader)?.and_then(|info| info.colour))
+}
+
+/// Fields from the first video sample description, in a single moov scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mp4VideoInfo {
+    /// Visual sample entry type, e.g. avc1.
+    pub format: [u8; 4],
+    /// Coded width in pixels.
+    pub width: u16,
+    /// Coded height in pixels.
+    pub height: u16,
+    /// Optional nclx description.
+    pub colour: Option<Mp4Colour>,
+}
+
+/// Read video geometry and colour without decoding samples.
+pub fn mp4_video_info<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Mp4VideoInfo>> {
     let Some(moov) = find_moov(reader)? else {
         return Ok(None);
     };
@@ -113,19 +131,22 @@ pub fn mp4_video_colour<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Mp4
         if child(mdia, b"hdlr").and_then(|hdlr| hdlr.get(8..12)) != Some(b"vide") {
             continue;
         }
-        let entry = child(mdia, b"minf")
+        let Some((format, entry)) = child(mdia, b"minf")
             .and_then(|minf| child(minf, b"stbl"))
             .and_then(|stbl| child(stbl, b"stsd"))
             .and_then(|stsd| children(stsd.get(8..)?).next())
-            .map(|(_, entry)| entry);
+            .filter(|(_, entry)| entry.len() >= 78)
+        else {
+            return Ok(None);
+        };
+        // ISO visual sample entry, after the 8-byte box header.
+        let width = u16::from_be_bytes([entry[24], entry[25]]);
+        let height = u16::from_be_bytes([entry[26], entry[27]]);
         // A visual sample entry's own fields take 78 bytes; boxes follow.
-        let colr = entry
-            .and_then(|entry| entry.get(78..))
-            .into_iter()
-            .flat_map(children)
+        let colr = children(&entry[78..])
             .find(|(kind, body)| *kind == b"colr" && body.starts_with(b"nclx"))
             .map(|(_, body)| body);
-        return Ok(colr.and_then(|colr| {
+        let colour = colr.and_then(|colr| {
             let code = |at: usize| Some(u16::from_be_bytes(colr.get(at..at + 2)?.try_into().ok()?));
             Some(Mp4Colour {
                 primaries: code(4)?,
@@ -133,6 +154,12 @@ pub fn mp4_video_colour<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Mp4
                 matrix: code(8)?,
                 full_range: colr.get(10)? & 0x80 != 0,
             })
+        });
+        return Ok(Some(Mp4VideoInfo {
+            format: format.try_into().expect("four-byte box type"),
+            width,
+            height,
+            colour,
         }));
     }
     Ok(None)
@@ -383,6 +410,34 @@ mod tests {
         let trak = boxed(b"trak", &[tkhd, mdia].concat());
         let moov = boxed(b"moov", &trak);
         [ftyp, mdat, moov].concat()
+    }
+
+    #[test]
+    fn visual_entry_geometry_is_independent_of_colour() {
+        let video = |entry: &[u8]| {
+            let mut body = words(&[1]);
+            body.extend(boxed(b"avc1", entry));
+            let stsd = full(b"stsd", 0, &body);
+            let hdlr = full(b"hdlr", 0, b"\0\0\0\0vide");
+            let minf = boxed(b"minf", &boxed(b"stbl", &stsd));
+            let mdia = boxed(b"mdia", &[hdlr, minf].concat());
+            io::Cursor::new(boxed(b"moov", &boxed(b"trak", &mdia)))
+        };
+        let mut entry = vec![0; 78];
+        entry[24..26].copy_from_slice(&640u16.to_be_bytes());
+        entry[26..28].copy_from_slice(&360u16.to_be_bytes());
+        assert!(mp4_video_info(&mut video(&entry[..77])).unwrap().is_none());
+        let info = mp4_video_info(&mut video(&entry)).unwrap().unwrap();
+        assert_eq!(info.format, *b"avc1");
+        assert_eq!((info.width, info.height), (640, 360));
+        assert!(info.colour.is_none());
+        entry.extend(boxed(b"colr", b"nclx\0\x01\0\x01\0\x01\x80"));
+        let colour = mp4_video_colour(&mut video(&entry)).unwrap().unwrap();
+        assert!(colour.full_range);
+        assert_eq!(
+            mp4_video_info(&mut video(&entry)).unwrap().unwrap().colour,
+            Some(colour)
+        );
     }
 
     #[test]

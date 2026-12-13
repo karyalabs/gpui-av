@@ -22,6 +22,7 @@ pub fn video(player: &Entity<VideoPlayer>) -> Video {
         player: player.clone(),
         object_fit: ObjectFit::Contain,
         overlay: false,
+        letterbox: None,
         style: StyleRefinement::default(),
     }
 }
@@ -31,10 +32,19 @@ pub struct Video {
     player: Entity<VideoPlayer>,
     object_fit: ObjectFit,
     overlay: bool,
+    letterbox: Option<gpui::Hsla>,
     style: StyleRefinement,
 }
 
 impl Video {
+    /// Fill the unused area around the picture, or the whole element
+    /// while its dimensions are unknown. A transparent video still shows
+    /// the parent through its pixels. Use a parent background to back it.
+    pub fn letterbox_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.letterbox = Some(color.into());
+        self
+    }
+
     /// Permit a native child window above GPUI for lower CPU use on
     /// local X11. Use only for a single rectangular view without GPUI
     /// overlays, rounded corners or opacity. Other platforms and active
@@ -62,6 +72,34 @@ fn fit(object_fit: &ObjectFit, bounds: Bounds<Pixels>, natural_size: Size<u32>) 
             to_device(natural_size.height),
         ),
     )
+}
+
+// The two horizontal strips span the element. The vertical strips
+// only span the picture's height, so the four rectangles never overlap.
+fn bars(bounds: Bounds<Pixels>, picture: Bounds<Pixels>) -> [Bounds<Pixels>; 4] {
+    let visible = bounds.intersect(&picture);
+    let rect = |l, t, r, b| Bounds::from_corners(gpui::point(l, t), gpui::point(r, b));
+    [
+        rect(bounds.left(), bounds.top(), bounds.right(), visible.top()),
+        rect(
+            bounds.left(),
+            visible.bottom(),
+            bounds.right(),
+            bounds.bottom(),
+        ),
+        rect(
+            bounds.left(),
+            visible.top(),
+            visible.left(),
+            visible.bottom(),
+        ),
+        rect(
+            visible.right(),
+            visible.top(),
+            bounds.right(),
+            visible.bottom(),
+        ),
+    ]
 }
 
 impl Element for Video {
@@ -137,10 +175,23 @@ impl Element for Video {
             });
         }
         let Some(natural_size) = picture else {
+            if let Some(color) = self.letterbox
+                && !bounds.is_empty()
+            {
+                window.paint_quad(gpui::fill(bounds, color));
+            }
             return;
         };
+        let fitted = fit(&self.object_fit, bounds, natural_size);
+        if let Some(color) = self.letterbox {
+            for bar in bars(bounds, fitted) {
+                if !bar.is_empty() {
+                    window.paint_quad(gpui::fill(bar, color));
+                }
+            }
+        }
         let placement = Placement {
-            bounds: fit(&self.object_fit, bounds, natural_size),
+            bounds: fitted,
             // What is visible of the element: a scrolling parent may cut it.
             clip: bounds.intersect(&window.content_mask().bounds),
         };
@@ -183,6 +234,23 @@ mod tests {
         Bounds {
             origin: point(px(0.), px(0.)),
             size: size(px(side), px(side)),
+        }
+    }
+
+    #[test]
+    fn bars_fill_only_pixels_outside_the_picture() {
+        let bounds = Bounds::new(point(px(8.), px(20.)), size(px(320.), px(240.)));
+        for dimensions in [size(640, 360), size(360, 640), size(320, 240)] {
+            for fit_mode in [ObjectFit::Contain, ObjectFit::Cover] {
+                let picture = fit(&fit_mode, bounds, dimensions);
+                let area = |b: Bounds<Pixels>| f32::from(b.size.width) * f32::from(b.size.height);
+                let mut painted = area(bounds.intersect(&picture));
+                for bar in bars(bounds, picture) {
+                    assert!(bar.intersect(&picture).is_empty());
+                    painted += area(bar);
+                }
+                assert_eq!(painted, area(bounds));
+            }
         }
     }
 

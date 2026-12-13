@@ -191,13 +191,20 @@ impl Pipeline {
         uri: &str,
         headers: &[(String, String)],
         proxy: Option<&gpui_av_remux::HlsProxy>,
-        colorimetry: Option<&str>,
+        video: Option<gpui_av_remux::Mp4VideoInfo>,
         events: gpui_av::EventSink,
     ) -> Result<Self, Error> {
         let (uri, headers) = match proxy {
             Some(proxy) => (proxy.url(), &[][..]),
             None => (uri, headers),
         };
+        // GStreamer 1.24 loses the MP4 full-range flag. Preserve the
+        // existing caps correction from the same metadata scan.
+        let colour_override = video
+            .and_then(|v| v.colour)
+            .filter(|c| c.full_range)
+            .and_then(|c| ffi::colorimetry_from_iso(api, c.primaries, c.transfer, c.matrix, true));
+        let colorimetry = colour_override.as_deref();
         let local = uri.starts_with("file:");
         let uri = c_string(uri)?;
         let headers = headers
@@ -218,6 +225,16 @@ impl Pipeline {
             }
             let playbin = (gst.gst_object_ref_sink)(playbin);
             let playbin_ref = Object(playbin);
+            if video.is_some_and(small_avc) {
+                (gobject.g_signal_connect_data)(
+                    playbin,
+                    c"element-setup".as_ptr(),
+                    configure_small_avc as *mut c_void,
+                    ptr::null_mut(),
+                    None,
+                    0,
+                );
+            }
 
             let mut error = ptr::null_mut();
             // capssetter is in plugins-good; without it, the decoder's
@@ -1009,6 +1026,35 @@ pub(crate) fn parse_colorimetry(text: &str) -> ColorInfo {
     }
 }
 
+// Frame-threaded libav holds extra decoded pictures for every worker.
+// For SD H.264, decode serially instead of allocating a worker per CPU.
+// Leave hardware decoders, unknown sizes and larger streams alone.
+fn small_avc(info: gpui_av_remux::Mp4VideoInfo) -> bool {
+    let pixels = u32::from(info.width) * u32::from(info.height);
+    matches!(&info.format, b"avc1" | b"avc3") && (1..=720 * 576).contains(&pixels)
+}
+
+unsafe extern "C" fn configure_small_avc(
+    _playbin: *mut c_void,
+    element: *mut c_void,
+    _data: *mut c_void,
+) {
+    let Ok(api) = ffi::api() else { return };
+    // SAFETY: playbin supplies a live element. Only avdec_h264 has
+    // its signed integer max-threads property set, before negotiation.
+    unsafe {
+        let name = (api.gobject.g_type_name_from_instance)(element);
+        if ffi::string(name).as_deref() == Some("avdec_h264") {
+            (api.gobject.g_object_set)(
+                element,
+                c"max-threads".as_ptr(),
+                1 as c_int,
+                ptr::null::<c_void>(),
+            );
+        }
+    }
+}
+
 unsafe extern "C" fn on_source_setup(
     _playbin: *mut c_void,
     source: *mut c_void,
@@ -1534,6 +1580,26 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn serial_decode_only_for_known_sd_avc() {
+        let mut info = gpui_av_remux::Mp4VideoInfo {
+            format: *b"avc1",
+            width: 720,
+            height: 576,
+            colour: None,
+        };
+        assert!(small_avc(info));
+        info.width = 0;
+        assert!(!small_avc(info));
+        info.width = 1280;
+        info.height = 720;
+        assert!(!small_avc(info));
+        info.width = 320;
+        info.height = 240;
+        info.format = *b"hvc1";
+        assert!(!small_avc(info));
+    }
 
     #[test]
     fn colorimetry_names_and_numbers() {
