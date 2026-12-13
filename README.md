@@ -15,6 +15,18 @@ The workspace uses Rust 1.100.1 and stock `gpui-pre` and
 `gpui-pre-platform` 0.3.16 from crates.io. No GPUI fork is required.
 See the [embedding guide](crates/gpui-av-player/README.md) for version pins.
 
+## Play attachments in a message list
+
+Use [AttachmentPlayer](crates/gpui-av-player/README.md#attachments) to open
+a video or voice note on click. Switching files pauses the previous one.
+The example below uses the same movie for a video and an audio-only row.
+
+```sh
+scripts/fetch-real-clips.sh --sample
+clip="clips/real/Big Buck Bunny.mp4"
+cargo run --release -p gpui-av-player --example attachments -- "$clip" --audio "$clip"
+```
+
 ## Embed a player with controls
 
 Add [`gpui-av-player`](crates/gpui-av-player/README.md) to a GPUI app

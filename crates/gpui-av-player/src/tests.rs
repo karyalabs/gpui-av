@@ -270,3 +270,62 @@ fn audio_plays_and_seeks_without_a_window(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn attachments_only_open_on_request_and_pause_previous_handles(cx: &mut TestAppContext) {
+    let log = Rc::new(Record::default());
+    cx.update(|cx| gpui_av::set_default_backend(Rc::new(Mock(log.clone())), cx));
+    let mut slot = AttachmentPlayer::default();
+    for id in 0..1000 {
+        assert!(slot.view_for(&id).is_none());
+    }
+    assert!(log.sources.borrow().is_empty());
+    cx.update(|cx| slot.open(1, Source::file("one.mp4"), cx));
+    cx.run_until_parked();
+    let first = slot.view_for(&1).unwrap();
+    let old = first.read_with(cx, |view, _| view.player.clone());
+    old.update(cx, |p, cx| {
+        assert_eq!(p.state(), &PlaybackState::Playing);
+        p.set_muted(true, cx);
+        p.set_volume(0.25, cx);
+        p.set_looping(true, cx);
+    });
+    cx.update(|cx| slot.open(2, Source::file("two.mp4").audio_only(), cx));
+    cx.run_until_parked();
+    assert!(slot.view_for(&1).is_none());
+    old.read_with(cx, |p, _| assert_eq!(p.state(), &PlaybackState::Paused));
+    let second = slot.view_for(&2).unwrap();
+    second.read_with(cx, |view, cx| {
+        let p = view.player.read(cx);
+        assert!(p.muted() && p.is_audio_only() && !p.looping());
+        assert_eq!(p.volume(), 0.25);
+        assert_eq!(p.state(), &PlaybackState::Playing);
+    });
+    assert_eq!(log.sources.borrow().len(), 2);
+    cx.update(|cx| {
+        slot.close(cx);
+        slot.close(cx);
+    });
+    cx.run_until_parked();
+    assert!(slot.view_for(&2).is_none());
+    second.read_with(cx, |view, cx| {
+        assert_eq!(view.player.read(cx).state(), &PlaybackState::Paused)
+    });
+}
+
+#[gpui::test]
+fn attachment_retry_discards_old_view(cx: &mut TestAppContext) {
+    let log = Rc::new(Record::default());
+    cx.update(|cx| gpui_av::set_default_backend(Rc::new(Mock(log.clone())), cx));
+    let mut slot = AttachmentPlayer::default();
+    cx.update(|cx| slot.open("message/file", Source::file("partial.mp4"), cx));
+    let weak = slot.view_for(&"message/file").unwrap().downgrade();
+    cx.update(|cx| slot.open("message/file", Source::file("complete.mp4"), cx));
+    cx.run_until_parked();
+    assert!(weak.upgrade().is_none());
+    assert!(slot.view_for(&"message/file").is_some());
+    assert_eq!(
+        log.sources.borrow().last(),
+        Some(&Source::file("complete.mp4"))
+    );
+}
