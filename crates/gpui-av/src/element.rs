@@ -74,6 +74,11 @@ fn fit(object_fit: &ObjectFit, bounds: Bounds<Pixels>, natural_size: Size<u32>) 
     )
 }
 
+/// A visible letterbox strip alone does not need a video presenter.
+fn visible_picture(fitted: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {
+    !clip.is_empty() && !fitted.intersect(&clip).is_empty()
+}
+
 // The two horizontal strips span the element. The vertical strips
 // only span the picture's height, so the four rectangles never overlap.
 fn bars(bounds: Bounds<Pixels>, picture: Bounds<Pixels>) -> [Bounds<Pixels>; 4] {
@@ -153,14 +158,15 @@ impl Element for Video {
             let player = self.player.read(cx);
             (player.natural_size(), player.wants_frames())
         };
-        // Nothing to place until the size of the picture is known, or while
-        // the element has no area.
-        let picture = natural_size
-            .filter(|size| size.width > 0 && size.height > 0)
-            .filter(|_| bounds.size.width > Pixels::ZERO && bounds.size.height > Pixels::ZERO);
-        // The session is mounted while the picture shows. GPUI drops element
-        // state at the end of the first frame that does not ask for it,
-        // which is how the session also learns that the element left.
+        // A scrolling parent can hide a non-empty element, or expose only
+        // its bars. Keep layout and playback alive in either case.
+        let clip = bounds.intersect(&window.content_mask().bounds);
+        let fitted = natural_size
+            .filter(|size| size.width > 0 && size.height > 0 && !clip.is_empty())
+            .map(|size| fit(&self.object_fit, bounds, size));
+        let picture = fitted.filter(|rect| visible_picture(*rect, clip));
+        // Update the guard even when completely clipped. Dropping it
+        // also unregisters this view from frame-ready notifications.
         if let Some(global_id) = global_id {
             window.with_element_state(global_id, |mounted: Option<Mounted>, window| {
                 let guard = match (mounted, picture) {
@@ -174,15 +180,14 @@ impl Element for Video {
                 ((), Mounted(guard))
             });
         }
-        let Some(natural_size) = picture else {
+        let Some(fitted) = picture else {
             if let Some(color) = self.letterbox
-                && !bounds.is_empty()
+                && !clip.is_empty()
             {
                 window.paint_quad(gpui::fill(bounds, color));
             }
             return;
         };
-        let fitted = fit(&self.object_fit, bounds, natural_size);
         if let Some(color) = self.letterbox {
             for bar in bars(bounds, fitted) {
                 if !bar.is_empty() {
@@ -192,8 +197,7 @@ impl Element for Video {
         }
         let placement = Placement {
             bounds: fitted,
-            // What is visible of the element: a scrolling parent may cut it.
-            clip: bounds.intersect(&window.content_mask().bounds),
+            clip,
         };
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             self.player.update(cx, |player, cx| {
@@ -251,6 +255,26 @@ mod tests {
         let placed = fit(&ObjectFit::Contain, square(200.), size(1920, 1080));
         assert_eq!(placed.size, size(px(200.), px(112.5)));
         assert_eq!(placed.origin, point(px(0.), px(43.75)));
+    }
+
+    #[test]
+    fn a_clip_touching_only_the_bars_hides_the_picture() {
+        let bounds = square(200.);
+        let fitted = fit(&ObjectFit::Contain, bounds, size(1920, 1080));
+        let strip = |bottom| Bounds::new(point(px(0.), px(0.)), size(px(200.), px(bottom)));
+        assert!(!visible_picture(fitted, strip(43.75)));
+        assert!(visible_picture(fitted, strip(44.)));
+        assert!(!visible_picture(fitted, strip(0.)));
+    }
+
+    #[test]
+    fn cover_respects_the_element_clip_even_when_the_picture_extends_outside() {
+        let bounds = square(90.);
+        let fitted = fit(&ObjectFit::Cover, bounds, size(1920, 1080));
+        let mask = |x| Bounds::new(point(px(x), px(0.)), size(px(90.), px(90.)));
+        assert!(!visible_picture(fitted, bounds.intersect(&mask(90.))));
+        assert!(!visible_picture(fitted, bounds.intersect(&mask(-100.))));
+        assert!(visible_picture(fitted, bounds.intersect(&mask(-89.))));
     }
 
     #[test]
