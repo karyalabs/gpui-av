@@ -1,0 +1,221 @@
+"""Pair the GPUI lab with a stock mpv subprocess. Requires Python 3 and psutil."""
+import argparse
+from contextlib import contextmanager
+import os
+import sys
+import threading
+import json
+import socket
+import statistics
+import subprocess
+import tempfile
+import time
+from hashlib import sha256
+from pathlib import Path
+
+import psutil
+
+CLIP = Path("clips/real/Big Buck Bunny.mp4")
+DIGEST = "543a4ad9fef4c9e0004ec9482cb7225c2574b0f889291e8270b1c4d61dbc1ab8"
+
+
+class Ipc:
+    def __init__(self, stream):
+        self.stream = stream
+        self.serial = 0
+        self.restarts = 0
+
+    def call(self, *args):
+        self.serial += 1
+        request = {"command": args, "request_id": self.serial}
+        self.stream.write((json.dumps(request) + "\n").encode())
+        self.stream.flush()
+        while True:
+            msg = json.loads(self.stream.readline())
+            if msg.get("event") == "playback-restart":
+                self.restarts += 1
+            if msg.get("request_id") == self.serial:
+                if msg.get("error") != "success":
+                    raise RuntimeError((args, msg))
+                return msg.get("data")
+
+    def get(self, name):
+        return self.call("get_property", name)
+
+
+def wait_for(condition, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("mpv did not reach expected state")
+        time.sleep(.01)
+
+
+def cpu(proc):
+    times = proc.cpu_times()
+    return times.user + times.system
+
+
+def sample(proc, ipc, args, started):
+    audio = args.audio
+    wait_for(lambda: not ipc.get("idle-active") and ipc.restarts > 0)
+    first = time.monotonic()
+    time.sleep(3)
+    details = {"audio": audio, "ao": ipc.get("current-ao"),
+               "version": ipc.get("mpv-version")}
+    if args.ao != "auto" and details["ao"] != args.ao:
+        raise RuntimeError(f"unexpected audio route: {details}")
+    if audio:
+        if ipc.get("vid") not in (False, "no"):
+            raise RuntimeError("video was enabled")
+    else:
+        details.update(vo=ipc.get("current-vo"), hwdec=ipc.get("hwdec-current"),
+                       window=[ipc.get("osd-width"), ipc.get("osd-height")])
+        if args.hwdec == "no" and details["hwdec"] != "no":
+            raise RuntimeError(f"unexpected decoder: {details}")
+        if details["window"] != [800, 530] or details["vo"] != args.vo:
+            raise RuntimeError(details)
+    counters = [] if audio else ["frame-drop-count", "decoder-frame-drop-count"]
+    before = {k: ipc.get(k) for k in counters}
+    position = ipc.get("time-pos")
+    start_cpu = cpu(proc)
+    start = time.monotonic()
+    time.sleep(10)
+    elapsed = time.monotonic() - start
+    used = cpu(proc) - start_cpu
+    position = ipc.get("time-pos") - position
+    rss = proc.memory_info().rss / 1048576
+    for k in counters:
+        details[k] = ipc.get(k) - before[k]
+    if not audio:
+        details["end_avsync_ms"] = ipc.get("avsync") * 1000
+    ipc.call("set_property", "pause", True)
+    time.sleep(.25)
+    idle_cpu, idle = cpu(proc), time.monotonic()
+    time.sleep(2)
+    idle_percent = (cpu(proc) - idle_cpu) * 100 / (time.monotonic() - idle)
+    old = ipc.restarts
+    seek = time.monotonic()
+    ipc.call("seek", 4, "absolute+exact")
+    wait_for(lambda: abs(ipc.get("time-pos") - 4) < .25 and ipc.restarts > old)
+    details.update(media_seconds=position, cpu_percent=100 * used / elapsed,
+                   rss_mib=rss, paused_cpu_percent=idle_percent,
+                   seek_ms=1000 * (time.monotonic() - seek),
+                   first_clock_ms=1000 * (first - started))
+    return details
+
+
+@contextmanager
+def open_ipc(path, process):
+    # mpv uses a local named pipe on Windows and a Unix socket elsewhere.
+    stream = None
+    sock = None
+    if os.name != "nt":
+        sock = socket.socket(socket.AF_UNIX)
+        sock.settimeout(5)
+
+    def connect():
+        nonlocal stream
+        if process.poll() is not None:
+            raise RuntimeError(f"mpv exited with {process.returncode}")
+        try:
+            if sock is None:
+                stream = open(path, "r+b", buffering=0)
+            else:
+                sock.connect(path)
+                stream = sock.makefile("rwb")
+            return True
+        except (FileNotFoundError, ConnectionRefusedError):
+            return False
+
+    try:
+        wait_for(connect)
+        with stream:
+            yield Ipc(stream)
+    finally:
+        if sock is not None:
+            sock.close()
+
+
+def mpv(args):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "ipc")
+        if os.name == "nt":
+            path = r"\\.\pipe\gpui-av-" + Path(tmp).name
+        command = [args.mpv, "--no-config", "--no-terminal", "--mute=yes",
+                   "--idle=yes", "--input-ipc-server=" + path]
+        if args.ao != "auto":
+            command.append("--ao=" + args.ao)
+        if args.audio:
+            command += ["--no-video", "--audio-display=no"]
+        else:
+            command += ["--geometry=800x530", "--no-keepaspect-window", "--osc=yes",
+                        "--script-opts=osc-visibility=always", "--vo=" + args.vo,
+                        "--hwdec=" + args.hwdec]
+            if args.software_vulkan:
+                command += ["--gpu-api=vulkan", "--gpu-context=x11vk", "--gpu-sw"]
+        started = time.monotonic()
+        with subprocess.Popen(command) as process:
+            # Bound pipe reads as well as the ordinary playback waits.
+            watchdog = threading.Timer(60, process.kill)
+            watchdog.start()
+            try:
+                with open_ipc(path, process) as ipc:
+                    ipc.call("loadfile", str(CLIP.resolve()))
+                    return sample(psutil.Process(process.pid), ipc, args, started)
+            finally:
+                watchdog.cancel()
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+
+
+def gpui(args):
+    result = subprocess.check_output(
+        [args.lab.resolve(), CLIP, "--audio" if args.audio else ("--lifecycle" if args.lifecycle else "--controls")],
+        timeout=45, text=True)
+    row = json.loads(result)
+    expected = {"darwin": "avfoundation", "win32": "mediafoundation"}.get(sys.platform, "gstreamer")
+    if row.get("backend") != expected:
+        raise RuntimeError(f"expected {expected}, got {row}")
+    presenter = "surface" if expected == "avfoundation" else "image"
+    if args.audio:
+        if not row.get("audio"):
+            raise RuntimeError("expected audio mode")
+    elif row.get("presenter") != presenter or row.get("blank_bar") is not False:
+        raise RuntimeError(f"expected stock controls: {row}")
+    return row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("lab", type=Path, help="pacing binary or backend for --audio")
+    parser.add_argument("--mpv", default="mpv")
+    parser.add_argument("--audio", action="store_true")
+    parser.add_argument("--lifecycle", action="store_true", help="include startup, drift, idle, seek and teardown in GPUI video")
+    parser.add_argument("--ao", default="auto")
+    parser.add_argument("--vo", default="gpu-next")
+    parser.add_argument("--hwdec", default="auto-safe")
+    parser.add_argument("--software-vulkan", action="store_true")
+    args = parser.parse_args()
+    if args.audio and (args.lifecycle or args.software_vulkan):
+        parser.error("use --audio alone with the backend example")
+    if not CLIP.exists() or sha256(CLIP.read_bytes()).hexdigest() != DIGEST:
+        parser.error("run scripts/fetch-real-clips.sh --sample")
+    groups = {"mpv": [], "gpui": []}
+    for run in [mpv, gpui, gpui, mpv] * 2:
+        row = run(args)
+        if abs(row["media_seconds"] - 10) > .5:
+            raise RuntimeError(f"stalled playback: {row}")
+        groups[run.__name__].append(row)
+        print(json.dumps({"player": run.__name__, **row}), flush=True)
+    for name, rows in groups.items():
+        medians = {key: statistics.median(row[key] for row in rows)
+                   for key, value in rows[0].items() if type(value) in (int, float)}
+        print(json.dumps({"median": name, **medians}))
+
+
+if __name__ == "__main__":
+    main()

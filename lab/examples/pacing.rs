@@ -8,7 +8,7 @@ use gpui::{
     App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Render, Styled, Window,
     WindowBounds, WindowOptions, div, px, rgb, size,
 };
-use gpui_av::{PlaybackState, Source, VideoPlayer, video};
+use gpui_av::{PlaybackState, PlayerEvent, Source, VideoPlayer, video};
 use serde_json::json;
 
 #[path = "../src/metrics.rs"]
@@ -76,7 +76,8 @@ fn main() {
         let mode = std::env::args_os()
             .nth(2)
             .and_then(|s| s.into_string().ok());
-        let controls = mode.as_deref() == Some("--controls");
+        let lifecycle = mode.as_deref() == Some("--lifecycle");
+        let controls = lifecycle || mode.as_deref() == Some("--controls");
         let blank_bar = mode.as_deref() == Some("--blank-bar");
         let overlay = mode.as_deref() == Some("--overlay");
         let size = if controls || blank_bar {
@@ -85,6 +86,7 @@ fn main() {
             size(px(640.), px(360.))
         };
         let bounds = Bounds::centered(None, size, cx);
+        let started = Instant::now();
         let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -130,7 +132,24 @@ fn main() {
                 )
             };
             // Exclude device startup, preroll and the first uploads.
-            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let first_picture_ms = if lifecycle {
+                let warmup = Instant::now();
+                while view.read_with(cx, |v, cx| v.player.read(cx).stats().frames_presented == 0) {
+                    assert!(
+                        warmup.elapsed() < Duration::from_secs(10),
+                        "no first picture"
+                    );
+                    cx.background_executor()
+                        .timer(Duration::from_millis(5))
+                        .await;
+                }
+                let first = started.elapsed().as_secs_f64() * 1000.;
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                Some(first)
+            } else {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                None
+            };
             let (renders, start, position, backend) = view.read_with(cx, snapshot);
             assert!(start.frames_presented > 0, "no picture after warmup");
             let server_start = server_cpu();
@@ -147,24 +166,93 @@ fn main() {
             let (end_renders, end, end_position, _) = view.read_with(cx, snapshot);
             let shown = end.frames_presented - start.frames_presented;
             assert!(shown > 0 && end_position > position, "playback stalled");
-            println!(
-                "{}",
-                json!({
-                    "backend": backend,
-                    "blank_bar": blank_bar,
-                    "server_percent":server_percent,
-                    "presenter": view.read_with(cx, |view, cx| view.player.read(cx).presenter()),
-                    "seconds": elapsed,
-                    "media_seconds": (end_position - position).as_secs_f64(),
-                    "cpu_percent": cpu.as_secs_f64() * 100. / elapsed,
-                    "rss_mib": metrics::resident_memory().map(|bytes| bytes as f64 / 1048576.),
-                    "renders": (!controls).then_some(end_renders - renders),
-                    "presented": shown,
-                    "dropped": end.frames_dropped - start.frames_dropped,
-                    "video_fps": shown as f64 / elapsed,
-                    "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
-                })
-            );
+            let mut row = json!({
+                "backend": backend,
+                "blank_bar": blank_bar,
+                "server_percent":server_percent,
+                "presenter": view.read_with(cx, |view, cx| view.player.read(cx).presenter()),
+                "seconds": elapsed,
+                "media_seconds": (end_position - position).as_secs_f64(),
+                "cpu_percent": cpu.as_secs_f64() * 100. / elapsed,
+                "rss_mib": metrics::resident_memory().map(|bytes| bytes as f64 / 1048576.),
+                "renders": (!controls).then_some(end_renders - renders),
+                "presented": shown,
+                "dropped": end.frames_dropped - start.frames_dropped,
+                "video_fps": shown as f64 / elapsed,
+                "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
+                "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),
+            });
+            if lifecycle {
+                row["first_picture_ms"] = json!(first_picture_ms);
+                let player = view.read_with(cx, |v, _| v.player.clone());
+                let ms = Duration::from_millis;
+                player.update(cx, |p, _| p.pause());
+                cx.background_executor().timer(ms(250)).await;
+                let still = player.read_with(cx, |p, _| p.position());
+                let baseline = metrics::cpu_time().unwrap();
+                let idle = Instant::now();
+                cx.background_executor().timer(ms(2000)).await;
+                let used = (metrics::cpu_time().unwrap() - baseline).as_secs_f64();
+                row["paused_cpu_percent"] = json!(100. * used / idle.elapsed().as_secs_f64());
+                player.read_with(cx, |p, _| {
+                    assert_eq!(p.state(), &PlaybackState::Paused);
+                    assert!(p.position().abs_diff(still) < ms(100));
+                });
+                let done = std::rc::Rc::new(std::cell::Cell::new(false));
+                let events = cx.update(|cx| {
+                    cx.subscribe(&player, {
+                        let done = done.clone();
+                        move |_, event, _| {
+                            if matches!(event, PlayerEvent::Seeked(_)) {
+                                done.set(true);
+                            }
+                        }
+                    })
+                });
+                let mut seeks = Vec::new();
+                for offset in [4, 12, 2, 10, 7, 1, 11, 5, 9, 3].repeat(2) {
+                    let target = Duration::from_secs(offset);
+                    done.set(false);
+                    let before = player.read_with(cx, |p, _| p.stats().frames_presented);
+                    let start = Instant::now();
+                    player.update(cx, |p, _| p.seek(target));
+                    loop {
+                        if done.get()
+                            && player.read_with(cx, |p, _| {
+                                p.stats().frames_presented > before
+                                    && p.position().abs_diff(target) < ms(250)
+                            })
+                        {
+                            break;
+                        }
+                        assert!(
+                            start.elapsed() < ms(3000),
+                            "paused seek stalled at {offset}"
+                        );
+                        cx.background_executor().timer(ms(5)).await;
+                    }
+                    seeks.push(start.elapsed().as_secs_f64() * 1000.);
+                    cx.background_executor().timer(ms(50)).await;
+                }
+                row["seek_ms"] = json!(seeks[0]);
+                row["seek_samples_ms"] = json!(seeks);
+                seeks.sort_by(f64::total_cmp);
+                row["seek_p95_ms"] = json!(seeks[18]);
+                drop(events);
+                let weak = player.downgrade();
+                drop(player);
+                drop(view);
+                window
+                    .update(cx, |_, window, cx| {
+                        window.replace_root(cx, |_, _| gpui::Empty);
+                    })
+                    .unwrap();
+                cx.background_executor().timer(ms(500)).await;
+                assert!(weak.upgrade().is_none(), "player retained");
+                row["after_drop_mib"] =
+                    json!(metrics::resident_memory().map(|b| b as f64 / 1048576.));
+            }
+            println!("{row}");
             cx.update(|cx| cx.quit());
         })
         .detach();
