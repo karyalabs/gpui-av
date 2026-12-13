@@ -54,15 +54,15 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
             if !audio {
                 assert!(p.info().has_video);
             }
-            (p.backend_name(), p.position())
+            (p.backend_name(), p.position(), p.stats())
         };
-        let (backend, position) = player.read_with(cx, snapshot);
+        let (backend, position, before) = player.read_with(cx, snapshot);
         let cpu = metrics::cpu_time().unwrap();
         let start = Instant::now();
         cx.background_executor().timer(wait(10000)).await;
         let seconds = start.elapsed().as_secs_f64();
         let used = (metrics::cpu_time().unwrap() - cpu).as_secs_f64();
-        let (_, end) = player.read_with(cx, snapshot);
+        let (_, end, after) = player.read_with(cx, snapshot);
         let active = rss();
         assert!((end - position).as_secs_f64() > 9.5);
         player.update(cx, |p, _| p.pause());
@@ -97,6 +97,9 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         let result = json!({
             "backend": backend,
             "audio": audio,
+            "presented": after.frames_presented - before.frames_presented,
+            "dropped": after.frames_dropped - before.frames_dropped,
+            "unmounted": after.frames_unmounted - before.frames_unmounted,
             "media_seconds": (end-position).as_secs_f64(),
             "cpu_percent":100.*used/seconds,
             "rss_mib": active,

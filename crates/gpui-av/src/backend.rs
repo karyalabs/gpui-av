@@ -276,9 +276,12 @@ pub struct Stats {
     /// Frames drawn into the window, each counted once however many window
     /// frames showed it.
     pub frames_presented: u64,
-    /// Frames that were due but never drawn because a later one was due by
-    /// the time the window painted.
+    /// Missed frames, including reported sink lateness, failed copies and
+    /// frames replaced before painting. Coverage depends on the backend.
     pub frames_dropped: u64,
+    /// Samples superseded while no picture was mounted. Excluded from
+    /// `frames_dropped`. Zero for backends that do not track this.
+    pub frames_unmounted: u64,
     /// The largest gap seen between the timestamp of a frame and the
     /// session's clock (the audio clock, where there is one) at the moment
     /// the frame was drawn: how far picture and sound have been apart.
@@ -292,6 +295,7 @@ impl Stats {
         Self {
             frames_presented,
             frames_dropped,
+            frames_unmounted: 0,
             max_drift: None,
         }
     }

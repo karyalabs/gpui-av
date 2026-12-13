@@ -178,6 +178,7 @@ fn main() {
                 "renders": (!controls).then_some(end_renders - renders),
                 "presented": shown,
                 "dropped": end.frames_dropped - start.frames_dropped,
+                "unmounted": end.frames_unmounted - start.frames_unmounted,
                 "video_fps": shown as f64 / elapsed,
                 "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),

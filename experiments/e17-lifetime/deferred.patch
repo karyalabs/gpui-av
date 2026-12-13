@@ -1,0 +1,104 @@
+diff --git a/crates/gpui-av-gstreamer/src/pipeline.rs b/crates/gpui-av-gstreamer/src/pipeline.rs
+index 3c6d336..2d0572e 100644
+--- a/crates/gpui-av-gstreamer/src/pipeline.rs
++++ b/crates/gpui-av-gstreamer/src/pipeline.rs
+@@ -98,6 +98,26 @@ pub(crate) struct Frames {
+     pub replaced: u64,
+ }
+
++impl Frames {
++    fn count_replacement(
++        &mut self,
++        old: Option<Duration>,
++        new: Option<Duration>,
++        both_unmounted: bool,
++        unmounted: &AtomicU64,
++    ) {
++        // A preroll can arrive again with the same presentation time.
++        if old == new {
++            return;
++        }
++        if both_unmounted {
++            unmounted.fetch_add(1, Ordering::Relaxed);
++        } else {
++            self.replaced += 1;
++        }
++    }
++}
++
+ /// Shared between the appsink's callbacks and the session.
+ pub(crate) struct Shared {
+     events: gpui_av::EventSink,
+@@ -110,6 +130,9 @@ pub(crate) struct Shared {
+     /// copy cost in E2.
+     pub copy_nanos: AtomicU64,
+     pub copies: AtomicU64,
++    /// Samples superseded between two unmounted callbacks. A stats
++    /// reader need not wait on either the frame lock or the next paint.
++    pub unmounted: AtomicU64,
+     /// The presentation time of the newest frame, in nanoseconds plus one
+     /// (0: none yet).
+     last_pts: AtomicU64,
+@@ -426,6 +449,7 @@ impl Pipeline {
+                 mounts: AtomicUsize::new(0),
+                 copy_nanos: AtomicU64::new(0),
+                 copies: AtomicU64::new(0),
++                unmounted: AtomicU64::new(0),
+                 last_pts: AtomicU64::new(0),
+                 video_ended: AtomicBool::new(false),
+             });
+@@ -1377,12 +1401,12 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
+             .frames
+             .lock()
+             .unwrap_or_else(|error| error.into_inner());
++        let pts = frame.pts;
++        let deferred = matches!(frame.picture, Picture::Deferred(_));
+         if let Some(old) = frames.latest.replace(frame) {
+-            // The preroll frame comes again as the first sample; that is
+-            // not a frame lost.
+-            if old.pts != frames.latest.as_ref().and_then(|frame| frame.pts) {
+-                frames.replaced += 1;
+-            }
++            // Keep transitions and sink lateness in the ordinary drop count.
++            let hidden = deferred && matches!(old.picture, Picture::Deferred(_));
++            frames.count_replacement(old.pts, pts, hidden, &shared.unmounted);
+             // Returning a sample to its pool may run external finalizers.
+             drop(frames);
+             drop(old);
+@@ -1530,6 +1554,22 @@ mod tests {
+
+     use super::*;
+
++    #[test]
++    fn unmounted_replacements_do_not_inflate_drops_on_return() {
++        let mut frames = Frames::default();
++        let hidden = AtomicU64::new(0);
++        let first = Some(Duration::ZERO);
++        let second = Some(Duration::from_millis(40));
++        frames.count_replacement(first, first, false, &hidden);
++        frames.count_replacement(first, first, true, &hidden);
++        assert_eq!((frames.replaced, hidden.load(Ordering::Relaxed)), (0, 0));
++        frames.count_replacement(first, second, true, &hidden);
++        frames.count_replacement(second, first, true, &hidden);
++        frames.count_replacement(first, second, false, &hidden);
++        assert_eq!(std::mem::take(&mut frames.replaced), 1);
++        assert_eq!(hidden.load(Ordering::Relaxed), 2);
++    }
++
+     #[test]
+     fn conversion_threads_do_not_change_sink_policy() {
+         let serial = video_sink(true, false);
+diff --git a/crates/gpui-av-gstreamer/src/session.rs b/crates/gpui-av-gstreamer/src/session.rs
+index 214203a..a6c072f 100644
+--- a/crates/gpui-av-gstreamer/src/session.rs
++++ b/crates/gpui-av-gstreamer/src/session.rs
+@@ -652,7 +652,8 @@ impl Session for GstSession {
+
+     fn stats(&self) -> Stats {
+         let inner = self.inner.borrow();
+-        let stats = Stats::new(inner.presented, inner.replaced + inner.sink_dropped);
++        let mut stats = Stats::new(inner.presented, inner.replaced + inner.sink_dropped);
++        stats.frames_unmounted = inner.pipeline.shared.unmounted.load(Ordering::Relaxed);
+         match inner.max_drift {
+             Some(drift) => stats.with_max_drift(drift),
+             None => stats,

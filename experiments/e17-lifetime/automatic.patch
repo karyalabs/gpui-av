@@ -1,0 +1,88 @@
+diff --git a/crates/gpui-av-gstreamer/src/session.rs b/crates/gpui-av-gstreamer/src/session.rs
+index 214203a..0b32882 100644
+--- a/crates/gpui-av-gstreamer/src/session.rs
++++ b/crates/gpui-av-gstreamer/src/session.rs
+@@ -63,8 +63,6 @@ struct Inner {
+     missing_plugin: Option<String>,
+     /// The frame on screen, and its presentation time.
+     shown: Option<(Option<Duration>, std::sync::Arc<gpui::RenderImage>)>,
+-    /// Only images that went through GPUI need retiring from its atlas.
+-    uploaded: Option<std::sync::Arc<gpui::RenderImage>>,
+     #[cfg(target_os = "linux")]
+     overlay: Option<crate::x11::Overlay>,
+     #[cfg(target_os = "linux")]
+@@ -113,7 +111,6 @@ impl GstSession {
+             rotation: None,
+             missing_plugin: None,
+             shown: None,
+-            uploaded: None,
+             #[cfg(target_os = "linux")]
+             overlay: None,
+             #[cfg(target_os = "linux")]
+@@ -452,14 +449,6 @@ impl Inner {
+         }
+         self.shown = Some((pts, picture));
+     }
+-
+-    fn retire(&mut self, window: &mut Window) {
+-        if let Some(image) = self.uploaded.take()
+-            && let Err(error) = window.drop_image(image)
+-        {
+-            log(&format!("could not free a frame: {error}"));
+-        }
+-    }
+ }
+
+ struct Mount(std::rc::Weak<RefCell<Inner>>);
+@@ -512,10 +501,7 @@ impl Session for GstSession {
+             image,
+             inner.presented,
+         ) {
+-            Ok(true) => {
+-                inner.retire(window);
+-                true
+-            }
++            Ok(true) => true,
+             Ok(false) => false,
+             Err(error) => {
+                 // A server lacking Shape or the required visual will
+@@ -678,32 +664,20 @@ impl Session for GstSession {
+         inner.take_frame();
+         let new_frame = inner.presented != shown;
+         let started = Instant::now();
+-        let mut uploaded = None;
+-        if let Some((_, image)) = &inner.shown {
+-            if let Err(error) = window.paint_image(
++        // Stock GPUI tracks RenderImage with a Weak. Replacing shown
++        // releases the last strong reference to the previous CPU image.
++        // GPUI retires its texture once no scene still paints it.
++        if let Some((_, image)) = &inner.shown
++            && let Err(error) = window.paint_image(
+                 placement.bounds,
+                 placement.bounds,
+                 Corners::default(),
+                 image.clone(),
+                 0,
+                 false,
+-            ) {
+-                log(&format!("could not draw a frame: {error}"));
+-            } else {
+-                uploaded = Some(image.clone());
+-            }
+-        }
+-        // Upload first. Removing the last tile frees its entire atlas
+-        // texture, so dropping the old frame first can force a fresh
+-        // texture allocation and clear on every frame.
+-        if let Some(image) = uploaded
+-            && inner
+-                .uploaded
+-                .as_ref()
+-                .is_none_or(|last| !std::sync::Arc::ptr_eq(last, &image))
++            )
+         {
+-            inner.retire(window);
+-            inner.uploaded = Some(image);
++            log(&format!("could not draw a frame: {error}"));
+         }
+         if new_frame {
+             inner.upload += started.elapsed();
