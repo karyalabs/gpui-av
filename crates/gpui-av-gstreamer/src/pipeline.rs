@@ -20,12 +20,19 @@ use crate::ffi::{self, Api, GstMessage};
 
 /// Convert on the streaming thread for small AVC frames. Larger or
 /// unknown streams keep automatic parallelism. Both branches apply the
-/// same rotation tags, output format, clock and backpressure policy.
-fn video_sink(serial: bool) -> String {
+/// same rotation tags, clock and backpressure policy.
+fn video_sink(serial: bool, planar: bool) -> String {
     let threads = u8::from(serial);
+    let formats = if planar {
+        // Limited-range BT.601 (including SMPTE 170M with BT.709
+        // transfer) and BT.709. BGRA remains available at renegotiation.
+        r#""video/x-raw,format=I420,interlace-mode=progressive,colorimetry=(string){bt601,2:4:5:4,bt709};video/x-raw,format=BGRA""#
+    } else {
+        "video/x-raw,format=BGRA"
+    };
     format!(
         "videoflip video-direction=auto ! videoconvert n-threads={threads} \
-        ! appsink name=sink caps=video/x-raw,format=BGRA sync=true qos=true \
+        ! appsink name=sink caps={formats} sync=true qos=true \
         max-lateness=20000000 enable-last-sample=false max-buffers=1 drop=true"
     )
 }
@@ -62,7 +69,7 @@ impl Sample {
     fn copy(&self, shared: &Shared) -> Option<Arc<RenderImage>> {
         let started = std::time::Instant::now();
         // SAFETY: self holds the reference through mapping and unmapping.
-        let picture = unsafe { copy_frame(self.api, self.raw) }?;
+        let picture = unsafe { copy_frame(self.api, self.raw, shared) }?;
         shared
             .copy_nanos
             .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -93,6 +100,8 @@ pub(crate) struct Frames {
 pub(crate) struct Shared {
     events: gpui_av::EventSink,
     pub frames: Mutex<Frames>,
+    #[cfg(feature = "planar")]
+    converter: Mutex<Option<Box<crate::planar::Converter>>>,
     /// A hint only. Either representation is valid if mounting races a sample.
     pub mounts: AtomicUsize,
     /// Time spent copying frames out of GStreamer, and how many, for the
@@ -270,9 +279,16 @@ impl Pipeline {
                 (None, None)
             } else {
                 let mut error = ptr::null_mut();
+                #[cfg(feature = "planar")]
+                let planar = cfg!(all(target_os = "linux", target_pointer_width = "64"))
+                    && serial
+                    && api.video.is_some()
+                    && video.and_then(|v| v.colour).is_none_or(planar_colour);
+                #[cfg(not(feature = "planar"))]
+                let planar = false;
+                let sink_description = video_sink(serial, planar);
                 // capssetter is in plugins-good; without it, the decoder's
                 // colorimetry stands.
-                let sink_description = video_sink(serial);
                 let mut colour = None;
                 let bin = colorimetry
                     .and_then(|colorimetry| {
@@ -387,6 +403,8 @@ impl Pipeline {
             let shared = Arc::new(Shared {
                 events,
                 frames: Mutex::default(),
+                #[cfg(feature = "planar")]
+                converter: Mutex::default(),
                 mounts: AtomicUsize::new(0),
                 copy_nanos: AtomicU64::new(0),
                 copies: AtomicU64::new(0),
@@ -1109,6 +1127,14 @@ pub(crate) fn parse_colorimetry(text: &str) -> ColorInfo {
     }
 }
 
+/// Never ask for limited I420 when the container declares another range,
+/// an HDR transfer or a different matrix. Missing metadata leaves the
+/// final choice to the decoder and the sink's caps.
+#[cfg(feature = "planar")]
+fn planar_colour(c: gpui_av_remux::Mp4Colour) -> bool {
+    !c.full_range && matches!(c.transfer, 1 | 6) && matches!(c.matrix, 1 | 5 | 6)
+}
+
 // Frame-threaded libav holds extra decoded pictures for every worker.
 // For SD H.264, decode serially instead of allocating a worker per CPU.
 // Leave hardware decoders, unknown sizes and larger streams alone.
@@ -1355,7 +1381,11 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
 
 /// # Safety
 /// `sample` must be a valid sample.
-unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Arc<RenderImage>> {
+unsafe fn copy_frame(
+    api: &'static Api,
+    sample: *mut c_void,
+    _shared: &Shared,
+) -> Option<Arc<RenderImage>> {
     let gst = &api.gst;
     // SAFETY: per the contract; the buffer is unmapped before returning.
     unsafe {
@@ -1369,6 +1399,17 @@ unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Arc<Rende
         (gst.gst_structure_get_int)(structure, c"width".as_ptr(), &mut width);
         (gst.gst_structure_get_int)(structure, c"height".as_ptr(), &mut height);
         let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+        #[cfg(feature = "planar")]
+        {
+            let format = (gst.gst_structure_get_string)(structure, c"format".as_ptr());
+            if !format.is_null() && std::ffi::CStr::from_ptr(format) == c"I420" {
+                let mut slot = _shared.converter.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.as_ref().is_none_or(|c| !c.matches(caps)) {
+                    *slot = Some(Box::new(crate::planar::Converter::new(api, caps)?));
+                }
+                return picture(width, height, slot.as_mut()?.convert(buffer)?);
+            }
+        }
         let row = width as usize * 4;
         let mut map = ffi::GstMapInfo::default();
         if (gst.gst_buffer_map)(buffer, &mut map, ffi::GST_MAP_READ) == 0 {
@@ -1394,12 +1435,16 @@ unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Arc<Rende
             None
         };
         (gst.gst_buffer_unmap)(buffer, &mut map);
-        let image = RgbaImage::from_raw(width, height, pixels?)?;
-        Some(Arc::new(RenderImage::new(SmallVec::from_elem(
-            ImageFrame::new(image),
-            1,
-        ))))
+        picture(width, height, pixels?)
     }
+}
+
+fn picture(width: u32, height: u32, pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
+    let image = RgbaImage::from_raw(width, height, pixels)?;
+    Some(Arc::new(RenderImage::new(SmallVec::from_elem(
+        ImageFrame::new(image),
+        1,
+    ))))
 }
 
 /// A buffering range from a query, as times; `None` for a format this
@@ -1469,11 +1514,46 @@ mod tests {
 
     #[test]
     fn conversion_threads_do_not_change_sink_policy() {
-        let serial = video_sink(true);
+        let serial = video_sink(true, false);
         assert!(serial.contains("videoconvert n-threads=1 "));
         assert_eq!(
             serial.replace("n-threads=1", "n-threads=0"),
-            video_sink(false)
+            video_sink(false, false)
+        );
+    }
+
+    #[cfg(feature = "planar")]
+    #[test]
+    fn planar_rejects_known_hdr_and_full_range() {
+        let mut c = gpui_av_remux::Mp4Colour {
+            primaries: 1,
+            transfer: 1,
+            matrix: 1,
+            full_range: false,
+        };
+        assert!(planar_colour(c));
+        c.full_range = true;
+        assert!(!planar_colour(c));
+        c.full_range = false;
+        for transfer in [16, 18] {
+            c.transfer = transfer;
+            assert!(!planar_colour(c));
+        }
+        c.transfer = 1;
+        c.matrix = 9;
+        assert!(!planar_colour(c));
+    }
+
+    #[test]
+    fn planar_negotiation_preserves_backpressure_and_fallback() {
+        let stock = video_sink(true, false);
+        let planar = video_sink(true, true);
+        assert!(!stock.contains("I420"));
+        assert!(planar.contains("format=I420,interlace-mode=progressive"));
+        assert!(planar.contains("format=BGRA"));
+        assert_eq!(
+            stock.split_once(" sync=").unwrap().1,
+            planar.split_once(" sync=").unwrap().1
         );
     }
 

@@ -41,6 +41,10 @@ Work in this order. Close an item with linked measurements or tests.
    GPU buffers on the same device. Require frame parity, lower CPU and
    lower RSS across repeated paired runs before changing the default.
    [E9](../experiments/e9-renderer/README.md) covers competing designs.
+   [E14](../experiments/e14-planar/) keeps late I420 conversion optional.
+   Full-player CPU moved from 37.96% to 36.62% and RSS from 170.27 to
+   169.35 MiB. Startup and paused seeks regressed. Test GPU plane import
+   and the cost of retaining a decoder surface before expanding coverage.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
    patch optional. Propose a minimal upstream GPUI change if it wins.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
@@ -124,6 +128,10 @@ for one thread. To start one, give the thread this repo and a prompt like:
 | E6 | Done |
 | E7 | A Mac and Chrome; MKV clips from the corpus |
 | E8 | A Mac with an HDR (XDR) display; HDR10 and HLG clips |
+| E11 | What does unmounted playback cost? | [Backend and teardown measurements](../experiments/e11-backend/) |
+| E12 | How much does the transport cost? | [Live control comparisons](../experiments/e12-transport/) |
+| E13 | How does stock playback compare to an external player? | [Linux software results](../experiments/e13-reference/). Native hardware comparisons remain open. |
+| E14 | Can we convert only displayed frames? | [Opt-in GStreamer comparison](../experiments/e14-planar/). Keep default BGRA pending stronger evidence. |
 | L0 | Any desktop for the app; a Jellyfin server for that source (optional) |
 
 Two traps from E6: test clips come from `scripts/make-clips.sh` (needs
