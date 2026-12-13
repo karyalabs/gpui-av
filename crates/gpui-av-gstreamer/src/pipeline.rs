@@ -89,19 +89,34 @@ impl Frame {
     }
 }
 
-/// What the streaming thread leaves for the main thread.
+/// Count each superseded picture at replacement time. A reader need
+/// not wait for the next paint, which may be after a long absence.
 #[derive(Default)]
-pub(crate) struct Frames {
-    /// The newest frame not yet painted.
-    pub latest: Option<Frame>,
-    /// Frames replaced before a paint took them.
-    pub replaced: u64,
+pub(crate) struct Replacements {
+    pub dropped: AtomicU64,
+    pub unmounted: AtomicU64,
+}
+
+impl Replacements {
+    fn record(&self, old: Option<Duration>, new: Option<Duration>, both_unmounted: bool) {
+        // A preroll can arrive again with the same presentation time.
+        if old.is_some() && old == new {
+            return;
+        }
+        let counter = if both_unmounted {
+            &self.unmounted
+        } else {
+            &self.dropped
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Shared between the appsink's callbacks and the session.
 pub(crate) struct Shared {
     events: gpui_av::EventSink,
-    pub frames: Mutex<Frames>,
+    pub latest: Mutex<Option<Frame>>,
+    pub replacements: Replacements,
     #[cfg(feature = "planar")]
     converter: Mutex<Option<Box<crate::planar::Converter>>>,
     /// A hint only. Either representation is valid if mounting races a sample.
@@ -420,7 +435,8 @@ impl Pipeline {
 
             let shared = Arc::new(Shared {
                 events,
-                frames: Mutex::default(),
+                latest: Mutex::default(),
+                replacements: Replacements::default(),
                 #[cfg(feature = "planar")]
                 converter: Mutex::default(),
                 mounts: AtomicUsize::new(0),
@@ -1360,6 +1376,7 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             Picture::Deferred(sample)
         } else {
             let Some(image) = sample.copy(shared) else {
+                shared.replacements.dropped.fetch_add(1, Ordering::Relaxed);
                 return ffi::GST_FLOW_OK;
             };
             Picture::Ready(image)
@@ -1373,24 +1390,24 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
                 .last_pts
                 .store(pts.as_nanos() as u64 + 1, Ordering::Release);
         }
-        let mut frames = shared
-            .frames
+        let mut latest = shared
+            .latest
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if let Some(old) = frames.latest.replace(frame) {
-            // The preroll frame comes again as the first sample; that is
-            // not a frame lost.
-            if old.pts != frames.latest.as_ref().and_then(|frame| frame.pts) {
-                frames.replaced += 1;
-            }
+        let pts = frame.pts;
+        let deferred = matches!(frame.picture, Picture::Deferred(_));
+        if let Some(old) = latest.replace(frame) {
+            // Keep transitions and sink lateness in the ordinary drop count.
+            let hidden = deferred && matches!(old.picture, Picture::Deferred(_));
+            shared.replacements.record(old.pts, pts, hidden);
             // Returning a sample to its pool may run external finalizers.
-            drop(frames);
+            drop(latest);
             drop(old);
         } else {
             // sync=true delivers the picture at its presentation time.
             // Only the empty-to-full transition needs a wakeup. A slow
             // or hidden view keeps just the newest picture and one wakeup.
-            drop(frames);
+            drop(latest);
             shared.events.frame_ready();
         }
         ffi::GST_FLOW_OK
@@ -1529,6 +1546,25 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn unmounted_replacements_do_not_inflate_drops_on_return() {
+        let counts = Replacements::default();
+        let first = Some(Duration::ZERO);
+        let second = Some(Duration::from_millis(40));
+        counts.record(first, first, false);
+        counts.record(first, first, true);
+        assert_eq!(counts.dropped.load(Ordering::Relaxed), 0);
+        assert_eq!(counts.unmounted.load(Ordering::Relaxed), 0);
+        counts.record(first, second, true);
+        counts.record(second, first, true);
+        counts.record(first, second, false);
+        assert_eq!(counts.dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(counts.unmounted.load(Ordering::Relaxed), 2);
+        // Two unknown timestamps cannot establish a duplicate.
+        counts.record(None, None, false);
+        assert_eq!(counts.dropped.load(Ordering::Relaxed), 2);
+    }
 
     #[test]
     fn conversion_threads_do_not_change_sink_policy() {

@@ -57,6 +57,14 @@ Work in this order. Close an item with linked measurements or tests.
    fell from 17.67% to 5.41% with zero image submissions. Use a separate
    continuously visible run for the 30% milestone. Keep unmounted
    replacements distinct from visible frame loss in comparisons.
+   [E17](../experiments/e17-lifetime/) compares automatic atlas cleanup
+   and a GPUI consuming image accessor with one spare buffer. Keep the
+   shipped path. Reusing 1,326 allocations out of 1,340 did not produce
+   a CPU or memory win against it. GStreamer counts samples superseded
+   between unmounted callbacks in `Stats::frames_unmounted`. Report
+   both kinds of replacement immediately. The median drop count added
+   on paused return fell from 254 to zero. Continue to count failed
+   copies, late sink frames and boundary replacements as drops.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
    patch optional. Propose a minimal upstream GPUI change if it wins.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
@@ -767,6 +775,7 @@ question; when it is done, the answer is folded into this spec.
 | E10 | Can stock-compatible texture reuse improve the full player? | [Allocation reuse verified](../experiments/e10-texture-reuse/), performance mixed. Opt-in experiment only. |
 | E15 | Can system decoder choice reduce the memory floor? | [Linux decoder comparison](../experiments/e15-decoders/). Keep system defaults. |
 | E16 | Can playback avoid fully clipped uploads? | [GPUI clipping and paused return](../experiments/e16-clipping/), verified on Linux software Vulkan. |
+| E17 | Can older image storage be reused profitably? | [CPU buffer and frame lifetime comparison](../experiments/e17-lifetime/). Keep explicit retirement and stock GPUI. |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3

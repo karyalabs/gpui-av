@@ -1,0 +1,12 @@
+gpui-av-gstreamer: 335 frames copied at 0.70 ms each; 333 drawn, 0.26 ms each in paint_image
+gpui-av-gstreamer: 334 reuses
+gpui-av-gstreamer: 336 frames copied at 0.34 ms each; 336 drawn, 0.24 ms each in paint_image
+gpui-av-gstreamer: 329 reuses
+gpui-av-gstreamer: 335 frames copied at 0.40 ms each; 331 drawn, 0.22 ms each in paint_image
+gpui-av-gstreamer: 336 frames copied at 0.51 ms each; 331 drawn, 0.18 ms each in paint_image
+gpui-av-gstreamer: 333 frames copied at 0.40 ms each; 331 drawn, 0.20 ms each in paint_image
+gpui-av-gstreamer: 333 reuses
+gpui-av-gstreamer: 335 frames copied at 0.38 ms each; 335 drawn, 0.16 ms each in paint_image
+gpui-av-gstreamer: 330 reuses
+gpui-av-gstreamer: 334 frames copied at 0.43 ms each; 332 drawn, 0.22 ms each in paint_image
+gpui-av-gstreamer: 334 frames copied at 0.34 ms each; 332 drawn, 0.18 ms each in paint_image

@@ -1,0 +1,1 @@
+{"backend":"gstreamer","audio":true,"presented":0,"dropped":0,"unmounted":0,"media_seconds":10.000906511,"cpu_percent":1.387231251810719,"rss_mib":52.92578125,"initial_mib":11.91015625,"after_drop_mib":53.23828125,"playing_ms":179.321391,"seek_ms":3.313969,"paused_cpu_percent":0.2233252985026432}

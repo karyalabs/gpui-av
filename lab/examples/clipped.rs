@@ -93,6 +93,9 @@ fn main() {
             assert!(finish.abs_diff(position + ms(10000)) < ms(500));
             if check {
                 assert_eq!(end.frames_presented, start.frames_presented);
+                if player.read_with(cx, |p, _| p.backend_name()) == "gstreamer" {
+                    assert!(end.frames_unmounted > start.frames_unmounted);
+                }
             }
             player.update(cx, |p, _| p.pause());
             cx.background_executor().timer(ms(250)).await;
@@ -115,6 +118,8 @@ fn main() {
             });
             if check {
                 assert_eq!(partial.frames_presented, paused.frames_presented + 1);
+                assert_eq!(partial.frames_unmounted, paused.frames_unmounted);
+                assert_eq!(partial.frames_dropped, paused.frames_dropped);
             }
             view.update(cx, |v, cx| {
                 v.top = 0.;
@@ -148,6 +153,7 @@ fn main() {
                     "renders": last - renders,
                     "presented": end.frames_presented - start.frames_presented,
                     "dropped": end.frames_dropped - start.frames_dropped,
+                    "unmounted": end.frames_unmounted - start.frames_unmounted,
                     "drops_on_return": partial.frames_dropped - paused.frames_dropped,
                     "paused_redraws": partial.frames_presented - paused.frames_presented,
                     "transport_renders": last_render - first_render,

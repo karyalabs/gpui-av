@@ -479,8 +479,8 @@ impl LabView {
             (
                 "frames",
                 format!(
-                    "{} shown, {} dropped",
-                    stats.frames_presented, stats.frames_dropped
+                    "{} shown, {} dropped, {} unmounted",
+                    stats.frames_presented, stats.frames_dropped, stats.frames_unmounted
                 ),
             ),
             ("max drift", or_dash(stats.max_drift.map(millis))),

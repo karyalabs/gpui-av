@@ -1,0 +1,165 @@
+diff --git a/crates/gpui-av-gstreamer/src/pipeline.rs b/crates/gpui-av-gstreamer/src/pipeline.rs
+index 3c6d336..cb469ef 100644
+--- a/crates/gpui-av-gstreamer/src/pipeline.rs
++++ b/crates/gpui-av-gstreamer/src/pipeline.rs
+@@ -94,8 +94,23 @@ impl Frame {
+ pub(crate) struct Frames {
+     /// The newest frame not yet painted.
+     pub latest: Option<Frame>,
+-    /// Frames replaced before a paint took them.
+-    pub replaced: u64,
++    /// Cumulative visible replacements and failed picture copies.
++    pub dropped: u64,
++    /// Cumulative. Readable before the next mount or paint.
++    pub unmounted: u64,
++}
++
++impl Frames {
++    fn count_replacement(&mut self, old: Option<Duration>, new: Option<Duration>, hidden: bool) {
++        // The preroll frame comes again as the first sample.
++        if old.is_none() || old != new {
++            if hidden {
++                self.unmounted += 1;
++            } else {
++                self.dropped += 1;
++            }
++        }
++    }
+ }
+
+ /// Shared between the appsink's callbacks and the session.
+@@ -118,6 +133,13 @@ pub(crate) struct Shared {
+ }
+
+ impl Shared {
++    pub fn copy_failed(&self) {
++        self.frames
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .dropped += 1;
++    }
++
+     /// The presentation time of the newest frame the sink took.
+     pub fn last_pts(&self) -> Option<Duration> {
+         match self.last_pts.load(Ordering::Acquire) {
+@@ -1360,6 +1382,7 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
+             Picture::Deferred(sample)
+         } else {
+             let Some(image) = sample.copy(shared) else {
++                shared.copy_failed();
+                 return ffi::GST_FLOW_OK;
+             };
+             Picture::Ready(image)
+@@ -1377,12 +1400,13 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
+             .frames
+             .lock()
+             .unwrap_or_else(|error| error.into_inner());
++        let pts = frame.pts;
++        let deferred = matches!(frame.picture, Picture::Deferred(_));
+         if let Some(old) = frames.latest.replace(frame) {
+-            // The preroll frame comes again as the first sample; that is
+-            // not a frame lost.
+-            if old.pts != frames.latest.as_ref().and_then(|frame| frame.pts) {
+-                frames.replaced += 1;
+-            }
++            // Require both endpoints to be unmounted. Keep boundary
++            // races and all sink lateness in the drop count.
++            let hidden = deferred && matches!(old.picture, Picture::Deferred(_));
++            frames.count_replacement(old.pts, pts, hidden);
+             // Returning a sample to its pool may run external finalizers.
+             drop(frames);
+             drop(old);
+@@ -1514,6 +1538,23 @@ fn strip_markup(text: &str) -> String {
+
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn unmounted_replacements_are_separate_from_visible_drops() {
++        let mut frames = Frames::default();
++        let first = Some(Duration::ZERO);
++        let second = Some(Duration::from_millis(40));
++        frames.count_replacement(first, first, false);
++        frames.count_replacement(first, first, true);
++        assert_eq!((frames.dropped, frames.unmounted), (0, 0));
++        frames.count_replacement(first, second, true);
++        frames.count_replacement(second, first, true);
++        frames.count_replacement(first, second, false);
++        assert_eq!((frames.dropped, frames.unmounted), (1, 2));
++        // Two missing timestamps do not establish a duplicate.
++        frames.count_replacement(None, None, false);
++        assert_eq!(frames.dropped, 2);
++    }
++
+     #[test]
+     fn a_missing_picture_or_sound_decoder_is_essential() {
+         let av1 = r#"missing-plugin, type=(string)decoder, detail=(GstCaps)"video/x-av1\,\ interlace-mode\=\(string\)progressive", name=(string)"AV1\ decoder";"#;
+diff --git a/crates/gpui-av-gstreamer/src/session.rs b/crates/gpui-av-gstreamer/src/session.rs
+index 214203a..168b4e4 100644
+--- a/crates/gpui-av-gstreamer/src/session.rs
++++ b/crates/gpui-av-gstreamer/src/session.rs
+@@ -70,7 +70,6 @@ struct Inner {
+     #[cfg(target_os = "linux")]
+     overlay_failed: bool,
+     presented: u64,
+-    replaced: u64,
+     sink_dropped: u64,
+     sink_dropped_seen: u64,
+     drift_from: Option<Instant>,
+@@ -119,7 +118,6 @@ impl GstSession {
+             #[cfg(target_os = "linux")]
+             overlay_failed: false,
+             presented: 0,
+-            replaced: 0,
+             sink_dropped: 0,
+             sink_dropped_seen: 0,
+             drift_from: None,
+@@ -417,16 +415,14 @@ impl Inner {
+     }
+
+     fn take_frame(&mut self) {
+-        let (frame, replaced) = {
+-            let mut frames = self
+-                .pipeline
+-                .shared
+-                .frames
+-                .lock()
+-                .unwrap_or_else(|error| error.into_inner());
+-            (frames.latest.take(), std::mem::take(&mut frames.replaced))
+-        };
+-        self.replaced += replaced;
++        let frame = self
++            .pipeline
++            .shared
++            .frames
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .latest
++            .take();
+         let Some(frame) = frame else { return };
+         if self
+             .shown
+@@ -438,7 +434,7 @@ impl Inner {
+         }
+         let pts = frame.pts;
+         let Some(picture) = frame.into_picture(&self.pipeline.shared) else {
+-            self.replaced += 1;
++            self.pipeline.shared.copy_failed();
+             return;
+         };
+         self.presented += 1;
+@@ -652,7 +648,14 @@ impl Session for GstSession {
+
+     fn stats(&self) -> Stats {
+         let inner = self.inner.borrow();
+-        let stats = Stats::new(inner.presented, inner.replaced + inner.sink_dropped);
++        let frames = inner
++            .pipeline
++            .shared
++            .frames
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut stats = Stats::new(inner.presented, frames.dropped + inner.sink_dropped);
++        stats.frames_unmounted = frames.unmounted;
+         match inner.max_drift {
+             Some(drift) => stats.with_max_drift(drift),
+             None => stats,

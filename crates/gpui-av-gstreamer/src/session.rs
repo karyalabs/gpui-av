@@ -70,7 +70,6 @@ struct Inner {
     #[cfg(target_os = "linux")]
     overlay_failed: bool,
     presented: u64,
-    replaced: u64,
     sink_dropped: u64,
     sink_dropped_seen: u64,
     drift_from: Option<Instant>,
@@ -119,7 +118,6 @@ impl GstSession {
             #[cfg(target_os = "linux")]
             overlay_failed: false,
             presented: 0,
-            replaced: 0,
             sink_dropped: 0,
             sink_dropped_seen: 0,
             drift_from: None,
@@ -417,16 +415,13 @@ impl Inner {
     }
 
     fn take_frame(&mut self) {
-        let (frame, replaced) = {
-            let mut frames = self
-                .pipeline
-                .shared
-                .frames
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            (frames.latest.take(), std::mem::take(&mut frames.replaced))
-        };
-        self.replaced += replaced;
+        let frame = self
+            .pipeline
+            .shared
+            .latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         let Some(frame) = frame else { return };
         if self
             .shown
@@ -438,7 +433,11 @@ impl Inner {
         }
         let pts = frame.pts;
         let Some(picture) = frame.into_picture(&self.pipeline.shared) else {
-            self.replaced += 1;
+            self.pipeline
+                .shared
+                .replacements
+                .dropped
+                .fetch_add(1, Ordering::Relaxed);
             return;
         };
         self.presented += 1;
@@ -652,7 +651,12 @@ impl Session for GstSession {
 
     fn stats(&self) -> Stats {
         let inner = self.inner.borrow();
-        let stats = Stats::new(inner.presented, inner.replaced + inner.sink_dropped);
+        let counts = &inner.pipeline.shared.replacements;
+        let mut stats = Stats::new(
+            inner.presented,
+            counts.dropped.load(Ordering::Relaxed) + inner.sink_dropped,
+        );
+        stats.frames_unmounted = counts.unmounted.load(Ordering::Relaxed);
         match inner.max_drift {
             Some(drift) => stats.with_max_drift(drift),
             None => stats,
