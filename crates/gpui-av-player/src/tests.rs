@@ -329,3 +329,28 @@ fn attachment_retry_discards_old_view(cx: &mut TestAppContext) {
         Some(&Source::file("complete.mp4"))
     );
 }
+
+#[gpui::test]
+fn narrow_transport_keeps_seek_and_volume_usable(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx);
+    for width in [320., 480., 800.] {
+        cx.simulate_resize(size(px(width), px(280.)));
+        cx.run_until_parked();
+        let rail = view.read_with(cx, |v, _| {
+            let rail = v.timeline.get();
+            let volume = v.volume_bounds.get();
+            assert!(rail.size.width > px(100.));
+            assert!(volume.size.width >= px(26.));
+            assert!(volume.right() <= px(width));
+            rail
+        });
+        cx.simulate_mouse_down(rail.center(), MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.timeline.get(), rail);
+            assert_eq!(v.preview, Some(Duration::from_secs(10)));
+        });
+        cx.simulate_mouse_up(rail.center(), MouseButton::Left, Default::default());
+        cx.run_until_parked();
+    }
+}
