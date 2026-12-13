@@ -2031,7 +2031,9 @@ dependencies = [
  "gpui-pre",
  "image",
  "libloading",
+ "raw-window-handle",
  "smallvec",
+ "x11rb",
 ]
 
 [[package]]

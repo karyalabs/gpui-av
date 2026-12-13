@@ -609,6 +609,25 @@ to 45.2% of one core. The view rendered 23.85 times a second instead
 of 60.49, while both builds presented 23.85 pictures a second.
 Measuring physical presentation times still needs renderer support.
 
+On Linux, an app with one opaque rectangular picture and no GPUI content
+above it can opt into an X11 child window. Use
+`video(&player).prefer_native_overlay(true)` or
+`PlayerView::new(player, cx).with_native_overlay()`. GStreamer's
+`Session::try_paint_overlay` places an input-transparent child during paint.
+`Session::present_frame` consumes subsequent frame-ready events on the
+UI thread without invalidating the GPUI view. The player controls use
+their own 250 ms clock. The child follows the visible rectangle and goes
+away on unmount or ordinary paint. Unsupported displays, subtitles set
+on the player and active text tracks use normal composition. This stays
+opt-in because GPUI menus and effects cannot cover the child.
+
+In [E2's X11 comparison](../experiments/e2-gstreamer/x11-overlay/) the
+same excerpt and host geometry on software Vulkan gave 35.7% of a core
+for the image build and 11.3% with the child, presenting 23.75 and
+24.00 pictures per second respectively. Including Xvfb, median CPU fell
+from 37.9% to 14.1%. This run used a fresh baseline at `76a02f4`.
+The results cover local X11 without GPU acceleration.
+
 ## 5. Experiments
 
 Each experiment is a folder under `experiments/` with a README holding the

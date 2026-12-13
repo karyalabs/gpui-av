@@ -21,6 +21,7 @@ pub fn video(player: &Entity<VideoPlayer>) -> Video {
     Video {
         player: player.clone(),
         object_fit: ObjectFit::Contain,
+        overlay: false,
         style: StyleRefinement::default(),
     }
 }
@@ -29,10 +30,20 @@ pub fn video(player: &Entity<VideoPlayer>) -> Video {
 pub struct Video {
     player: Entity<VideoPlayer>,
     object_fit: ObjectFit,
+    overlay: bool,
     style: StyleRefinement,
 }
 
 impl Video {
+    /// Permit a native child window above GPUI for lower CPU use on
+    /// local X11. Use only for a single rectangular view without GPUI
+    /// overlays, rounded corners or opacity. Other platforms and active
+    /// subtitles keep the usual presenter.
+    pub fn prefer_native_overlay(mut self, enabled: bool) -> Self {
+        self.overlay = enabled;
+        self
+    }
+
     /// How the picture fits the element's bounds. The default is
     /// [`ObjectFit::Contain`]: the whole picture, letterboxed.
     pub fn object_fit(mut self, object_fit: ObjectFit) -> Self {
@@ -135,7 +146,7 @@ impl Element for Video {
         };
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             self.player.update(cx, |player, cx| {
-                player.paint(placement, window, cx);
+                player.paint(placement, self.overlay, window, cx);
             });
         });
         if wants_frames {

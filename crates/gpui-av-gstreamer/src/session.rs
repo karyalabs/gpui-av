@@ -63,8 +63,12 @@ struct Inner {
     missing_plugin: Option<String>,
     /// The frame on screen, and its presentation time.
     shown: Option<(Option<Duration>, Picture)>,
-    /// Pictures to free from GPUI's atlas at the next paint.
-    retired: Vec<Picture>,
+    /// Only images that went through GPUI need retiring from its atlas.
+    uploaded: Option<std::sync::Arc<gpui::RenderImage>>,
+    #[cfg(target_os = "linux")]
+    overlay: Option<crate::x11::Overlay>,
+    #[cfg(target_os = "linux")]
+    overlay_failed: bool,
     presented: u64,
     replaced: u64,
     sink_dropped: u64,
@@ -107,7 +111,11 @@ impl GstSession {
             rotation: None,
             missing_plugin: None,
             shown: None,
-            retired: Vec::new(),
+            uploaded: None,
+            #[cfg(target_os = "linux")]
+            overlay: None,
+            #[cfg(target_os = "linux")]
+            overlay_failed: false,
             presented: 0,
             replaced: 0,
             sink_dropped: 0,
@@ -410,13 +418,92 @@ impl Inner {
             let drift = position.abs_diff(pts);
             self.max_drift = Some(self.max_drift.unwrap_or_default().max(drift));
         }
-        if let Some((_, old)) = self.shown.replace((frame.pts, frame.picture)) {
-            self.retired.push(old);
+        self.shown = Some((frame.pts, frame.picture));
+    }
+
+    fn retire(&mut self, window: &mut Window) {
+        if let Some(image) = self.uploaded.take()
+            && let Err(error) = window.drop_image(image)
+        {
+            log(&format!("could not free a frame: {error}"));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct Mount(std::rc::Weak<RefCell<Inner>>);
+
+#[cfg(target_os = "linux")]
+impl Drop for Mount {
+    fn drop(&mut self) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.borrow_mut().overlay = None;
         }
     }
 }
 
 impl Session for GstSession {
+    #[cfg(target_os = "linux")]
+    fn mount(&mut self) -> Option<Box<dyn std::any::Any>> {
+        Some(Box::new(Mount(Rc::downgrade(&self.inner))))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn presenter(&self) -> Option<&'static str> {
+        self.inner.borrow().overlay.is_some().then_some("overlay")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn try_paint_overlay(&mut self, placement: Placement, window: &mut Window) -> bool {
+        let inner = &mut *self.inner.borrow_mut();
+        if inner.failed || inner.text_on || inner.overlay_failed {
+            return false;
+        }
+        inner.take_frame();
+        let Some((_, Picture::Image(image))) = &inner.shown else {
+            return false;
+        };
+        match crate::x11::Overlay::place(
+            &mut inner.overlay,
+            window,
+            placement,
+            image,
+            inner.presented,
+        ) {
+            Ok(true) => {
+                inner.retire(window);
+                true
+            }
+            Ok(false) => false,
+            Err(error) => {
+                // A server lacking Shape or the required visual will
+                // keep refusing. Avoid reconnecting on every picture.
+                inner.overlay_failed = true;
+                log(&format!(
+                    "using GPUI images instead of the X11 overlay: {error}"
+                ));
+                false
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn present_frame(&mut self) -> bool {
+        let inner = &mut *self.inner.borrow_mut();
+        if inner.overlay.is_none() || inner.text_on {
+            return false;
+        }
+        inner.take_frame();
+        if let (Some(overlay), Some((_, Picture::Image(image)))) =
+            (&mut inner.overlay, &inner.shown)
+            && overlay.draw(image, inner.presented).is_ok()
+        {
+            return true;
+        }
+        inner.overlay = None;
+        false
+    }
+
     fn play(&mut self) {
         let mut inner = self.inner.borrow_mut();
         if inner.failed {
@@ -542,10 +629,15 @@ impl Session for GstSession {
         if inner.failed {
             return;
         }
+        #[cfg(target_os = "linux")]
+        {
+            inner.overlay = None;
+        }
         let shown = inner.presented;
         inner.take_frame();
         let new_frame = inner.presented != shown;
         let started = Instant::now();
+        let mut uploaded = None;
         match inner.shown.as_ref().map(|(_, picture)| picture) {
             Some(Picture::Image(image)) => {
                 if let Err(error) = window.paint_image(
@@ -557,6 +649,8 @@ impl Session for GstSession {
                     false,
                 ) {
                     log(&format!("could not draw a frame: {error}"));
+                } else {
+                    uploaded = Some(image.clone());
                 }
             }
             #[cfg(feature = "karya-gpui")]
@@ -568,15 +662,14 @@ impl Session for GstSession {
         // Upload first. Removing the last tile frees its entire atlas
         // texture, so dropping the old frame first can force a fresh
         // texture allocation and clear on every frame.
-        for picture in inner.retired.drain(..) {
-            // Frees the old frame's texture; without this every frame
-            // would stay in GPUI's atlas. A video frame's textures belong
-            // to the renderer, which reuses them.
-            if let Picture::Image(image) = picture
-                && let Err(error) = window.drop_image(image)
-            {
-                log(&format!("could not free a frame: {error}"));
-            }
+        if let Some(image) = uploaded
+            && inner
+                .uploaded
+                .as_ref()
+                .is_none_or(|last| !std::sync::Arc::ptr_eq(last, &image))
+        {
+            inner.retire(window);
+            inner.uploaded = Some(image);
         }
         if new_frame {
             inner.upload += started.elapsed();

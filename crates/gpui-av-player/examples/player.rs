@@ -5,6 +5,7 @@ use gpui_av_player::PlayerView;
 
 fn main() {
     let target = std::env::args().nth(1).expect("pass a file or URL");
+    let overlay = std::env::args().nth(2).as_deref() == Some("--overlay");
     let source = if target.starts_with("https://") || target.starts_with("http://") {
         Source::url(target)
     } else {
@@ -23,6 +24,11 @@ fn main() {
                 player.update(cx, |player, _| player.play());
                 cx.new(|cx| {
                     let view = PlayerView::new(player, cx).with_window_fullscreen();
+                    let view = if overlay {
+                        view.with_native_overlay()
+                    } else {
+                        view
+                    };
                     window.focus(&view.focus_handle(cx), cx);
                     view
                 })

@@ -35,6 +35,10 @@ scripts/fetch-real-clips.sh --sample
 cargo run -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4"
 ```
 
+On a local Linux X11 display, append `--overlay` after the file path to
+try the lower-CPU [native presenter](crates/gpui-av-player/README.md#lower-cpu-use-on-a-local-x11-desktop).
+It suits a rectangular player without content drawn over the picture.
+
 ## Build your own controls
 
 ```rust

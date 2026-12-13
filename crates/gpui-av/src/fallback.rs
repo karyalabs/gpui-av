@@ -404,6 +404,22 @@ impl Session for FallbackSession {
         Some(Box::new(MountGuard(Rc::downgrade(&self.chain))))
     }
 
+    fn try_paint_overlay(&mut self, placement: Placement, window: &mut Window) -> bool {
+        self.chain
+            .borrow_mut()
+            .current
+            .as_mut()
+            .is_some_and(|current| current.session.try_paint_overlay(placement, window))
+    }
+
+    fn present_frame(&mut self) -> bool {
+        self.chain
+            .borrow_mut()
+            .current
+            .as_mut()
+            .is_some_and(|current| current.session.present_frame())
+    }
+
     fn needs_frames(&self) -> bool {
         self.with(|session| session.needs_frames()).unwrap_or(false)
     }
