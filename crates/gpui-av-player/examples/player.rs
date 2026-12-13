@@ -14,12 +14,12 @@ fn main() {
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_av_platform::init(cx);
         let bounds = Bounds::centered(None, size(px(800.), px(530.)), cx);
-        cx.open_window(
+        let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..WindowOptions::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 let player = cx.new(|cx| VideoPlayer::new(source, cx));
                 player.update(cx, |player, _| player.play());
                 cx.new(|cx| {
@@ -33,8 +33,11 @@ fn main() {
                     view
                 })
             },
-        )
-        .expect("open player window");
+        );
+        cx.spawn(async move |_| {
+            opened.await.expect("open player window");
+        })
+        .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
 }

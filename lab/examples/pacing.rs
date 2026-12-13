@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, IntoElement, Render, Styled, Window, WindowBounds,
-    WindowOptions, px, size,
+    App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Render, Styled, Window,
+    WindowBounds, WindowOptions, div, px, rgb, size,
 };
 use gpui_av::{PlaybackState, Source, VideoPlayer, video};
 use serde_json::json;
@@ -18,6 +18,7 @@ struct Embedded {
     player: Entity<VideoPlayer>,
     renders: u64,
     overlay: bool,
+    blank_bar: bool,
     controls: Option<Entity<gpui_av_player::PlayerView>>,
 }
 
@@ -26,6 +27,24 @@ impl Render for Embedded {
         self.renders += 1;
         if let Some(controls) = &self.controls {
             return controls.clone().into_any_element();
+        }
+        if self.blank_bar {
+            // Match PlayerView at the default font size. Keep the picture
+            // and panel fill identical when measuring the control widgets.
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(
+                    div().flex_1().min_h_0().child(
+                        video(&self.player)
+                            .letterbox_color(rgb(0x090b0e))
+                            .size_full(),
+                    ),
+                )
+                .child(div().flex_none().h(px(77.)).bg(rgb(0x171c23)))
+                .into_any_element();
         }
         video(&self.player)
             .prefer_native_overlay(self.overlay)
@@ -54,48 +73,52 @@ fn main() {
     let path = std::env::args_os().nth(1).expect("pass the path to a film");
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_av_platform::init(cx);
-        let controls =
-            std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--controls"));
-        let size = if controls {
+        let mode = std::env::args_os()
+            .nth(2)
+            .and_then(|s| s.into_string().ok());
+        let controls = mode.as_deref() == Some("--controls");
+        let blank_bar = mode.as_deref() == Some("--blank-bar");
+        let overlay = mode.as_deref() == Some("--overlay");
+        let size = if controls || blank_bar {
             size(px(800.), px(530.))
         } else {
             size(px(640.), px(360.))
         };
         let bounds = Bounds::centered(None, size, cx);
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    inactive_frame_interval: None,
-                    ..WindowOptions::default()
-                },
-                |_, cx| {
-                    let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
-                    player.update(cx, |player, cx| {
-                        player.set_muted(true, cx);
-                        player.play();
-                    });
-                    let controls = controls.then(|| {
-                        cx.new(|cx| {
-                            gpui_av_player::PlayerView::new(player.clone(), cx)
-                                .with_window_fullscreen()
-                        })
-                    });
+        let window = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                inactive_frame_interval: None,
+                ..WindowOptions::default()
+            },
+            move |_, cx| {
+                let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
+                player.update(cx, |player, cx| {
+                    player.set_muted(true, cx);
+                    player.play();
+                });
+                let controls = controls.then(|| {
                     cx.new(|cx| {
-                        cx.observe(&player, |_, _, cx| cx.notify()).detach();
-                        Embedded {
-                            player,
-                            controls,
-                            renders: 0,
-                            overlay: std::env::args_os().nth(2).as_deref()
-                                == Some(std::ffi::OsStr::new("--overlay")),
-                        }
+                        gpui_av_player::PlayerView::new(player.clone(), cx).with_window_fullscreen()
                     })
-                },
-            )
-            .expect("open benchmark window");
-        let view = window.entity(cx).expect("get benchmark view");
+                });
+                cx.new(|cx| {
+                    cx.observe(&player, |_, _, cx| cx.notify()).detach();
+                    Embedded {
+                        player,
+                        controls,
+                        renders: 0,
+                        overlay,
+                        blank_bar,
+                    }
+                })
+            },
+        );
         cx.spawn(async move |cx| {
+            let window = window.await.expect("open benchmark window");
+            let view = cx
+                .update(|cx| window.entity(cx))
+                .expect("get benchmark view");
             let snapshot = |view: &Embedded, cx: &App| {
                 let player = view.player.read(cx);
                 assert_eq!(player.state(), &PlaybackState::Playing);
@@ -128,6 +151,7 @@ fn main() {
                 "{}",
                 json!({
                     "backend": backend,
+                    "blank_bar": blank_bar,
                     "server_percent":server_percent,
                     "presenter": view.read_with(cx, |view, cx| view.player.read(cx).presenter()),
                     "seconds": elapsed,

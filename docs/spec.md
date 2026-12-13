@@ -22,9 +22,8 @@ yet. E6 is done (section 5): we write our own backends and borrow ideas
 from `gpui-video-player`. E2 is answered (2026-11-13, real GPU numbers 2026-11-14):
 the Linux backend (`gpui-av-gstreamer`) plays the tier A corpus and 4K
 10-bit clips with NVDEC, but drawing through `RenderImage` costs about as
-much CPU per frame as decoding. E5's first step (NV12 drawn by our GPUI,
-karyalabs/zed#7) cuts that CPU by half to three quarters on an NVIDIA A10;
-taking frames as dmabufs is the next step for Linux. When gpui-av works, its player
+much CPU per frame as decoding. The fork-based E5 results are historical.
+The workspace now uses stock GPUI (section 4.3). When gpui-av works, its player
 moves into gpuicn (Karya Labs' GPUI component library) as a component, and
 Matty uses it from there. Until then this repo stands alone: no other Karya
 Labs repo depends on it, and nothing here needs Matty or gpuicn to build.
@@ -59,7 +58,7 @@ for one thread. To start one, give the thread this repo and a prompt like:
 | E1 | A Mac (AVFoundation, Metal) |
 | E2 | Linux; a desktop with a GPU gives real numbers, a cloud container only gives CPU numbers. An OVH GPU instance works (`experiments/e2-gstreamer/ovh`) |
 | E3, E4 | A browser; Chrome works in a cloud container, Firefox and Safari need a real machine |
-| E5 | Linux with a Vulkan GPU (an OVH A10 for NVIDIA); it patches gpui-pre-wgpu locally |
+| E5 | Linux with a Vulkan GPU (an OVH A10 for NVIDIA); historical patched build |
 | E6 | Done |
 | E7 | A Mac and Chrome; MKV clips from the corpus |
 | E8 | A Mac with an HDR (XDR) display; HDR10 and HLG clips |
@@ -140,9 +139,8 @@ Read from the `gpui-pre` 0.3.12 sources:
 - wgpu's `Device::import_external_texture` for an `HTMLVideoElement` or
   `VideoFrame` (gfx-rs/wgpu#9936) is unreleased as of 2026-11-10, and is
   WebGPU only.
-- A published crate cannot carry `[patch.crates-io]` to its users, so any
-  renderer change either lands upstream (Zed, then the gpui-pre snapshot) or
-  every app patches GPUI itself. We do both: section 4.3.
+- Renderer changes must reach a published GPUI release before gpui-av
+  can depend on them (section 4.3).
 - Zed discussions #45866 (YUV surfaces on Linux/Windows) and #64849 (Windows
   external surfaces) have no maintainer reply.
 
@@ -392,8 +390,7 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   file in real HDR. GPUI's Metal layer is 8-bit without extended range
   and its surface takes only 8-bit NV12, so real HDR output on macOS
   needs either that changed in GPUI or a presenter of our own that lets
-  macOS draw the video (E8). The GPUI change is the chosen route
-  (section 4.3, patches 1 and 2); until it lands, standard range is the
+  macOS draw the video (E8). With stock GPUI, standard range is the
   only output on macOS. The media info reports the transfer function
   (`Sdr`, `Pq`, `Hlg`), read from the track's format description, so an
   app can tell which files are affected.
@@ -411,10 +408,7 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   `paint_image` and frees the previous one. The appsink syncs to the
   pipeline clock (the audio clock), so a frame arrives when it is due;
   frames replaced before a paint, and those the sink drops for being late
-  (QoS), count as dropped. With the `karya-gpui` feature (our GPUI) the
-  appsink asks for NV12 instead and each sample, still mapped, becomes a
-  `gpui::VideoFrame` that `paint_video_frame` draws, with no conversion
-  or copy on the CPU (E5 step 1; `presenter()` reports "surface"). State comes from the bus, read every 20 ms on
+  (QoS), count as dropped. State comes from the bus, read every 20 ms on
   the main thread, as macOS polls AVPlayer. Request headers no longer go into `souphttpsrc`'s `extra-headers`:
   libsoup sends those after a redirect to any host, dropping only
   `Authorization`, so a token in `X-Emby-Token` reached another origin
@@ -527,78 +521,21 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   backend leaves out what its decoder did not report, and never guesses.
   The transfer function describes the media, not the picture on screen.
 
-### 4.3 Our GPUI (karyalabs/zed)
+### 4.3 Stock GPUI
 
-Goal: gpui-av adds no latency of its own, and GPUI is never the reason a
-platform gets a slower or poorer picture. Several things gpui-av needs are
-renderer or core changes that we do not own (section 3.1), so Karya Labs
-keeps its own GPUI.
+The workspace uses Rust 1.100.1 and stock GPUI 0.3.16 from crates.io.
+The core, platform and renderer packages resolve to the same snapshot.
+The wgpu renderer requests wgpu 30 and resolves to 30.0.2. Newer major
+versions require a compatible GPUI release. No Git patches are applied.
 
-**What gpui-pre is.** Zed stopped publishing `gpui` to crates.io at 0.2.2
-(October 2025). `gpui-pre` is a weekly republish of Zed's GPUI crates by
-huacnlee (Longbridge, author of gpui-component), named `gpui-pre`,
-`gpui-pre-apple` (Metal renderer), `gpui-pre-wgpu`, `gpui-pre-macos` and
-so on. The workspace locks 0.3.12 (Zed at `d2a4fb6`). A separate Linux
-consumer tested Matty's patched 0.3.16 with the `gpui-0-3-16` feature.
-The later snapshot provides a blanket IntoElement implementation.
+Every Element now implements IntoElement. The legacy `gpui-0-3-16`
+feature is a no-op. Opening a window returns a task. The lab waits for
+it before starting unattended playback or measuring frame pacing.
 
-**Shape.**
-
-- Source of truth: `karyalabs/zed`, a GitHub fork of `zed-industries/zed`.
-  For each gpui-pre snapshot we pin, a branch starts at the same Zed
-  commit and carries our patches on top. Real history keeps the weekly
-  rebase cheap and lets every patch go to Zed as a pull request.
-- Output: a script turns that branch into crates with **the gpui-pre names
-  and the same version**, the way gpui-pre itself is made. Apps opt in with
-  one `[patch.crates-io]` block; gpui-kit, gpuicn and Matty then build on
-  it unchanged. A fork under its own crate names would split every app off
-  from gpui-kit, so we never rename.
-- Patches are additive: new pixel formats, new surface kinds, opt-in modes.
-  Nothing that builds on gpui-pre may break on ours.
-- gpui-av builds on stock gpui-pre and keeps today's paths there. The fast
-  paths sit behind the cargo feature `karya-gpui`, which an app turns on
-  together with the patch. No user is forced onto our GPUI.
-- Karya Labs repos use our GPUI by default (Arya, 2026-11-13): each
-  workspace's `[patch.crates-io]` takes the changed crates from the
-  `crates/gpui-pre-<version>` branch of karyalabs/zed, which
-  `karya/publish.sh` there regenerates after a patch merges. In this repo
-  the lab turns `karya-gpui` on by default, and `scripts/karya-gpui` runs
-  any cargo command against another karyalabs/zed branch.
-- Every patch is also proposed to Zed. When Zed merges it, we drop it, so
-  the fork shrinks over time.
-- CI rebuilds the patch set against each new gpui-pre snapshot (the canary
-  of R1) and runs the lab's bench on both stock and patched GPUI.
-
-**Patch list, in order.** Each item is tried as an experiment first.
-
-1. macOS video formats (`gpui-pre-apple`): accept 10-bit P010 and
-   limited-range NV12, and take matrix, range and transfer from the
-   frame's attachments instead of the shader's fixed BT.601 full range.
-   This also removes our conversion pass (section 7, 2026-11-13).
-2. macOS HDR (`gpui-pre-apple`): an EDR mode, on only while HDR video is
-   on screen: CAMetalLayer in RGBA16Float with an extended colour space
-   and `wantsExtendedDynamicRangeContent`, every pipeline built for that
-   format (about nine are fixed to BGRA8Unorm today), and PQ/HLG mapped to
-   the screen's EDR headroom in the video shader.
-3. A cross-platform surface type in core: today `PaintSurface` holds a
-   CVPixelBuffer and exists on macOS and iOS only.
-4. Linux video (`gpui-pre-wgpu`), in two steps. Step 1, done
-   (karyalabs/zed#7): `gpui::VideoFrame` holds NV12 in memory the caller
-   owns and `Window::paint_video_frame` draws it; the renderer uploads the
-   planes and converts with the frame's own matrix and range. Step 2, written
-   and not yet measured (karyalabs/zed#8): draw from dmabuf planes through
-   wgpu's `texture_from_dmabuf_fd`, so VA-API frames show with no copy.
-   Then P010 for 10-bit (E5).
-5. Web: draw a `VideoFrame` or `HTMLVideoElement` inside the canvas
-   through WebGPU external textures once wgpu releases them, which removes
-   the DOM overlay's limits (E4).
-6. Frame pacing: present at the video's own rate and report when a frame
-   actually reached the screen, for A/V sync and latency numbers. Found on
-   the A10 (2026-11-14): GPUI throttles a window it thinks is inactive to
-   30 fps by default (`WindowOptions::inactive_frame_interval`), which
-   halves 60 fps video in any window without focus; GPUI's X11 refresh
-   rate ignores DoubleScan modes; and our element asks for a frame every
-   tick while it waits for the next video frame.
+The standard Linux path uploads BGRA images. The macOS path provides
+full-range 8-bit NV12 to stock Metal. Historical experiments with fork-only
+NV12, dmabuf and extended range rendering do not describe shipped features.
+The optional X11 presenter uses standard GPUI and remains off by default.
 
 GStreamer now drives repaints at picture delivery (2026-12-13,
 [E2 frame pacing](../experiments/e2-gstreamer/frame-pacing/)).
@@ -672,10 +609,10 @@ question; when it is done, the answer is folded into this spec.
 | E2 | Linux: GStreamer + RenderImage at 1080p: what does the per-frame copy cost? | CPU, memory and dropped frames at 720p and 1080p. **Done 2026-11-13 (sandbox, no GPU): tier A passes from files and over HTTP; the copies cost about 1.9 ms of CPU per 720p frame and 5 to 6 ms per 1080p frame, as much as software decoding. On an NVIDIA A10 (2026-11-14): tier A 15/15 and 4K/AV1/VP9 5/5 with NVDEC and in software; no drops up to 1080p60, flat memory over a 10 minute 1080p60 soak (0.4% dropped, 142% CPU); 4K 10-bit drops a third of its frames through the image path.** Wayland and VA-API on Intel/AMD are a listed gap. See `experiments/e2-gstreamer` |
 | E3 | Web: a DOM `<video>` overlay that tracks a GPUI element through scroll, resize and close | Works in Chrome, Firefox and Safari. **Done for Chrome 2026-11-13:** tier A passes, memory flat over 10 minutes, overlay follows resize, scroll and a window moved between a 2x and a 1x screen. Safari and Firefox are not run: a listed gap. See `experiments/e3-web-overlay` |
 | E4 | Web: WebCodecs frames drawn inside the canvas without an overlay | One clip plays in Chrome; cost measured against E3 |
-| E5 | Zero-copy on wgpu: implement `PrimitiveBatch::Surfaces` (NV12) in gpui-pre-wgpu | Patch works locally; decide whether to propose it to Zed. **Step 1 done 2026-11-14 (karyalabs/zed#7, NV12 from memory): on the A10 CPU falls by half to three quarters with NVDEC (1080p60 158% to 52%, 4K 10-bit HEVC 380% to 128% and no drops), copies 0.01 ms a frame.** Step 2 (dmabuf, no copy out of video memory) is written (karyalabs/zed#8, `GPUI_AV_DMABUF=1`) but unmeasured: on OVH's NVIDIA image no VA-API decoder runs (2026-11-15, L4), so it waits for an Intel or AMD Linux desktop. See `experiments/e2-gstreamer` |
+| E5 | Zero-copy on wgpu | Historical NV12 and dmabuf experiments used a patched GPUI. Revisit when supported upstream. |
 | E6 | Can we build on gpui-video-player or alhazen instead of writing backends? | **Done 2026-11-12: no; reuse ideas.** See `experiments/e6-existing-crates` |
 | E7 | Containers the platform will not open (MKV on AVFoundation and in browsers): our own Rust demuxer feeding VideoToolbox / WebCodecs (Mediabunny on the web), or an optional GStreamer backend on macOS? | The MKV clips in the corpus play on macOS and in Chrome through the chosen path; cost measured. **Path chosen 2026-11-15: remux to fragmented MP4 in pure Rust (`gpui-av-remux`) and keep the platform player, fed through an HLS playlist on macOS and Media Source Extensions on the web.** In the sandbox every frame comes through, decoded video matches the source frame for frame, A/V sync is kept to the millisecond, and 30 MB remux in 0.08 s. In Chromium through MSE every Matroska and WebM clip it has decoders for plays and seeks; the AVFoundation HLS path and Safari and Firefox wait on the Mac check. See `experiments/e7-mkv-remux` |
-| E8 | macOS: real HDR output. Route chosen 2026-11-13: an extended range path in our GPUI (section 4.3, patches 1 and 2). The alternative, a second presenter that lets macOS draw the video in its own layer over the element (`AVSampleBufferDisplayLayer` or `AVPlayerLayer`, placed as the web overlay is; GPUI cannot draw over it), is not scheduled. | An HDR10 and an HLG clip show with extended brightness on an XDR display through the chosen path; cost and limits recorded |
+| E8 | macOS HDR output | Stock GPUI uses standard range. The extended range experiment required a fork. |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3
@@ -944,11 +881,9 @@ about 2026-11-24) runs beside it and blocks nothing here.
 - **R1. GPUI churn.** gpui-pre ships a new snapshot about weekly, and the
   existing video crates broke on exactly this. Keep the surface we touch
   small, and run a canary against new snapshots.
-- **R2. Renderer ownership.** HDR, zero-copy outside macOS and frame
-  pacing need GPUI changes we do not own. We carry them in our own GPUI
-  (section 4.3) and propose each to Zed; nothing in goals 1 to 4 depends
-  on an app using it. Cost: a weekly rebase onto each gpui-pre snapshot,
-  and review time upstream.
+- **R2. Renderer ownership.** Renderer support for HDR and GPU surfaces
+  varies across platforms. Track upstream releases and verify public APIs
+  on stock builds before adopting them.
 - **R3. Small audience.** About 100 to 150 crates depend on GPUI. The aim is
   to serve all of them, not only Matty, so the API and backends are judged
   against general use; Matty is the first proof, not the bar.
@@ -965,6 +900,11 @@ about 2026-11-24) runs beside it and blocks nothing here.
   against 81). The Matroska and WebM URL path (#33) fetched its ranges through the shared `NSURLSession`, which drops `Authorization` on a redirect but keeps every other header, so a token in a header such as `X-Emby-Token` reached another origin; it now has a session whose delegate applies the same rule as the loader (#46). HLS with headers, 2026-11-16 (#47): a URL ending in `.m3u8` with headers plays through `gpui_av_remux::HlsProxy`, a loopback proxy that fetches every playlist, key and segment with the headers (on the source's origin only, through the same session and redirect rule) and rewrites each URI in a playlist to one of its own; nothing is cached, so live playlists stay live. A playlist at a URL not named `.m3u8` still fails as `Unsupported` from the loader.
 
 ## 7. Decisions
+
+- 2026-12-14. Use stock GPUI across the workspace and examples. This
+  supersedes the November decisions to maintain fork-only paths for E5
+  and E8. Their measurements remain historical records.
+
 
 - 2026-11-15 (E7): Matroska and WebM on AVFoundation and in browsers are
   remuxed to fragmented MP4 by our own pure-Rust crate and played by the

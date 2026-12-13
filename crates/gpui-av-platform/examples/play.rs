@@ -67,7 +67,7 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..WindowOptions::default()
             },
-            |_, cx| {
+            move |_, cx| {
                 let player = cx.new(|cx| VideoPlayer::new(source, cx));
                 player.update(cx, |player, _| player.play());
                 // Redraw when the player's state changes.
@@ -77,10 +77,13 @@ fn main() {
                 })
             },
         );
-        if let Err(error) = opened {
-            eprintln!("cannot open a window: {error}");
-            cx.quit();
-        }
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                eprintln!("cannot open a window: {error}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
 }

@@ -22,59 +22,15 @@ use crate::ffi::{self, Api, GstMessage};
 /// (rotation tags), convert it to the BGRA GPUI's images hold, and hand it
 /// to us. `n-threads=0` lets the conversion use every core, which keeps
 /// the time from decode to screen short.
-#[cfg(not(feature = "karya-gpui"))]
 const VIDEO_SINK: &str = "videoflip video-direction=auto ! videoconvert n-threads=0 \
      ! appsink name=sink caps=video/x-raw,format=BGRA sync=true qos=true \
      max-lateness=20000000 enable-last-sample=false max-buffers=1 drop=true";
-
-/// With Karya Labs' GPUI the renderer converts YUV itself (spec 4.3, patch
-/// 4), so frames stay NV12, which most decoders give anyway (the converter
-/// then passes them through), and reach GPUI with no copy at all.
-#[cfg(feature = "karya-gpui")]
-const VIDEO_SINK: &str = "videoflip video-direction=auto ! videoconvert n-threads=0 \
-     ! appsink name=sink caps=video/x-raw,format=NV12 sync=true qos=true \
-     max-lateness=20000000 enable-last-sample=false max-buffers=1 drop=true";
-
-/// With `GPUI_AV_DMABUF=1` (an experiment, E5 step 2): frames stay in the
-/// hardware decoder's memory and reach GPUI as dmabufs. No converter, so no
-/// rotation and no software decoders: only a decoder that outputs dmabufs
-/// (GStreamer's VA-API decoders) can link.
-#[cfg(all(feature = "karya-gpui", target_os = "linux"))]
-const VIDEO_SINK_DMABUF: &str = "appsink name=sink caps=video/x-raw(memory:DMABuf),format=DMA_DRM \
-     sync=true qos=true max-lateness=20000000 enable-last-sample=false max-buffers=1 drop=true";
-
-/// The video branch for this process: see `VIDEO_SINK_DMABUF`.
-#[cfg(all(feature = "karya-gpui", target_os = "linux"))]
-fn video_sink(api: &Api) -> &'static str {
-    if api.dmabuf.is_some() && std::env::var_os("GPUI_AV_DMABUF").is_some_and(|value| value == "1")
-    {
-        VIDEO_SINK_DMABUF
-    } else {
-        VIDEO_SINK
-    }
-}
-
-#[cfg(not(all(feature = "karya-gpui", target_os = "linux")))]
-fn video_sink(_api: &Api) -> &'static str {
-    VIDEO_SINK
-}
 
 /// A decoded frame, ready to paint.
 pub(crate) struct Frame {
     /// The presentation time, when the stream gave one.
     pub pts: Option<Duration>,
-    pub picture: Picture,
-}
-
-/// A frame's pixels in the form GPUI draws them.
-#[derive(Clone)]
-pub(crate) enum Picture {
-    /// BGRA, copied into an image (stock GPUI).
-    #[cfg_attr(feature = "karya-gpui", allow(dead_code))]
-    Image(Arc<RenderImage>),
-    /// The decoder's own NV12 buffer, drawn by Karya Labs' GPUI.
-    #[cfg(feature = "karya-gpui")]
-    Video(Arc<gpui::VideoFrame>),
+    pub picture: Arc<RenderImage>,
 }
 
 /// What the streaming thread leaves for the main thread.
@@ -270,10 +226,9 @@ impl Pipeline {
                 let bin = colorimetry
                     .and_then(|colorimetry| {
                         let description = c_string(&format!(
-                        "capssetter caps=\"video/x-raw,colorimetry=(string){colorimetry}\" ! {}",
-                        video_sink(api)
-                    ))
-                    .ok()?;
+                            "capssetter caps=\"video/x-raw,colorimetry=(string){colorimetry}\" ! {VIDEO_SINK}"
+                        ))
+                        .ok()?;
                         let mut ignored = ptr::null_mut();
                         let bin = (gst.gst_parse_bin_from_description)(
                             description.as_ptr(),
@@ -286,7 +241,7 @@ impl Pipeline {
                     })
                     .unwrap_or(ptr::null_mut());
                 let bin = if bin.is_null() {
-                    let description = c_string(video_sink(api))?;
+                    let description = c_string(VIDEO_SINK)?;
                     (gst.gst_parse_bin_from_description)(description.as_ptr(), 1, &mut error)
                 } else {
                     bin
@@ -1324,34 +1279,6 @@ unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Frame> {
         (gst.gst_structure_get_int)(structure, c"width".as_ptr(), &mut width);
         (gst.gst_structure_get_int)(structure, c"height".as_ptr(), &mut height);
         let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
-        #[cfg(feature = "karya-gpui")]
-        {
-            let colorimetry = ffi::string((gst.gst_structure_get_string)(
-                structure,
-                c"colorimetry".as_ptr(),
-            ));
-            #[cfg(target_os = "linux")]
-            if (gst.gst_caps_features_contains)(
-                (gst.gst_caps_get_features)(caps, 0),
-                c"memory:DMABuf".as_ptr(),
-            ) != 0
-            {
-                let drm_format = ffi::string((gst.gst_structure_get_string)(
-                    structure,
-                    c"drm-format".as_ptr(),
-                ));
-                return dmabuf_frame(
-                    api,
-                    sample,
-                    width,
-                    height,
-                    drm_format.as_deref(),
-                    colorimetry.as_deref(),
-                );
-            }
-            return video_frame(api, sample, width, height, colorimetry.as_deref());
-        }
-        #[cfg_attr(feature = "karya-gpui", allow(unreachable_code))]
         let row = width as usize * 4;
         let pts = (*buffer).pts;
         let mut map = ffi::GstMapInfo::default();
@@ -1381,239 +1308,11 @@ unsafe fn copy_frame(api: &'static Api, sample: *mut c_void) -> Option<Frame> {
         let image = RgbaImage::from_raw(width, height, pixels?)?;
         Some(Frame {
             pts: (pts != ffi::GST_CLOCK_TIME_NONE).then(|| Duration::from_nanos(pts)),
-            picture: Picture::Image(Arc::new(RenderImage::new(SmallVec::from_elem(
+            picture: Arc::new(RenderImage::new(SmallVec::from_elem(
                 ImageFrame::new(image),
                 1,
-            )))),
+            ))),
         })
-    }
-}
-
-/// A sample whose buffer stays mapped for as long as GPUI needs its bytes.
-#[cfg(feature = "karya-gpui")]
-struct MappedSample {
-    api: &'static Api,
-    sample: *mut c_void,
-    buffer: *mut ffi::GstBuffer,
-    map: ffi::GstMapInfo,
-}
-
-// SAFETY: samples and buffers are reference counted with atomics, and the
-// mapping is read-only, so any thread may read it or drop it.
-#[cfg(feature = "karya-gpui")]
-unsafe impl Send for MappedSample {}
-#[cfg(feature = "karya-gpui")]
-unsafe impl Sync for MappedSample {}
-
-#[cfg(feature = "karya-gpui")]
-impl AsRef<[u8]> for MappedSample {
-    fn as_ref(&self) -> &[u8] {
-        // SAFETY: mapped for reading until drop.
-        unsafe { std::slice::from_raw_parts(self.map.data, self.map.size) }
-    }
-}
-
-#[cfg(feature = "karya-gpui")]
-impl Drop for MappedSample {
-    fn drop(&mut self) {
-        // SAFETY: we mapped the buffer and own the sample reference.
-        unsafe {
-            (self.api.gst.gst_buffer_unmap)(self.buffer, &mut self.map);
-            (self.api.gst.gst_mini_object_unref)(self.sample);
-        }
-    }
-}
-
-/// Wraps an NV12 sample as a GPUI video frame without copying it. Takes a
-/// reference to `sample` of its own.
-///
-/// # Safety
-/// `sample` must be a valid sample with NV12 caps of `width` by `height`.
-#[cfg(feature = "karya-gpui")]
-unsafe fn video_frame(
-    api: &'static Api,
-    sample: *mut c_void,
-    width: u32,
-    height: u32,
-    colorimetry: Option<&str>,
-) -> Option<Frame> {
-    let gst = &api.gst;
-    // SAFETY: per the contract; the new reference is released by
-    // `MappedSample`, or here when mapping fails.
-    let mapped = unsafe {
-        let buffer = (gst.gst_sample_get_buffer)(sample);
-        if buffer.is_null() {
-            return None;
-        }
-        (gst.gst_mini_object_ref)(sample);
-        let mut map = ffi::GstMapInfo::default();
-        if (gst.gst_buffer_map)(buffer, &mut map, ffi::GST_MAP_READ) == 0 {
-            (gst.gst_mini_object_unref)(sample);
-            return None;
-        }
-        MappedSample {
-            api,
-            sample,
-            buffer,
-            map,
-        }
-    };
-    // SAFETY: a valid buffer, alive as long as `mapped`.
-    let pts = unsafe { (*mapped.buffer).pts };
-    // The appsink takes no video meta, so the layout is GStreamer's default
-    // for NV12: rows padded to four bytes, chroma after the (even) luma rows.
-    let stride = width.next_multiple_of(4);
-    let chroma_offset = stride as usize * height.next_multiple_of(2) as usize;
-    let colour = video_colour(colorimetry, height);
-    let frame = gpui::VideoFrame::nv12(
-        width,
-        height,
-        colour,
-        mapped,
-        (0, stride),
-        (chroma_offset, stride),
-    )
-    .ok()?;
-    Some(Frame {
-        pts: (pts != ffi::GST_CLOCK_TIME_NONE).then(|| Duration::from_nanos(pts)),
-        picture: Picture::Video(Arc::new(frame)),
-    })
-}
-
-/// Keeps a sample, and so its decoder surface, alive.
-#[cfg(all(feature = "karya-gpui", target_os = "linux"))]
-struct SampleRef {
-    api: &'static Api,
-    sample: *mut c_void,
-}
-
-// SAFETY: samples are reference counted with atomics.
-#[cfg(all(feature = "karya-gpui", target_os = "linux"))]
-unsafe impl Send for SampleRef {}
-#[cfg(all(feature = "karya-gpui", target_os = "linux"))]
-unsafe impl Sync for SampleRef {}
-
-#[cfg(all(feature = "karya-gpui", target_os = "linux"))]
-impl Drop for SampleRef {
-    fn drop(&mut self) {
-        // SAFETY: we own this reference.
-        unsafe { (self.api.gst.gst_mini_object_unref)(self.sample) };
-    }
-}
-
-/// Wraps a DMA_DRM sample holding NV12 as a GPUI video frame without
-/// touching its pixels. Takes a reference to `sample` of its own.
-///
-/// # Safety
-/// `sample` must be a valid sample with DMABuf caps of `width` by `height`.
-#[cfg(all(feature = "karya-gpui", target_os = "linux"))]
-unsafe fn dmabuf_frame(
-    api: &'static Api,
-    sample: *mut c_void,
-    width: u32,
-    height: u32,
-    drm_format: Option<&str>,
-    colorimetry: Option<&str>,
-) -> Option<Frame> {
-    use std::os::fd::BorrowedFd;
-    let dmabuf = api.dmabuf.as_ref()?;
-    // "NV12" (linear) or "NV12:0x0300000000606010" (with a modifier).
-    let (fourcc, modifier) = match drm_format?.split_once(':') {
-        Some((fourcc, modifier)) => (
-            fourcc,
-            u64::from_str_radix(modifier.trim_start_matches("0x"), 16).ok()?,
-        ),
-        None => (drm_format?, 0),
-    };
-    if fourcc != "NV12" {
-        log_once(&format!(
-            "dmabuf frames in {fourcc} are not drawn (NV12 only)"
-        ));
-        return None;
-    }
-    let gst = &api.gst;
-    // SAFETY: per the contract. The planes' descriptors are borrowed from
-    // the buffer's memories and duplicated before the sample can go.
-    unsafe {
-        let buffer = (gst.gst_sample_get_buffer)(sample);
-        if buffer.is_null() {
-            return None;
-        }
-        let meta = (dmabuf.video.gst_buffer_get_video_meta)(buffer);
-        if meta.is_null() || (*meta).n_planes < 2 {
-            log_once("a dmabuf frame came without its plane layout");
-            return None;
-        }
-        let plane = |index: usize| -> Option<gpui::DmabufPlane> {
-            let (mut memory_index, mut length, mut skip) = (0, 0, 0);
-            if (gst.gst_buffer_find_memory)(
-                buffer,
-                (*meta).offset[index],
-                1,
-                &mut memory_index,
-                &mut length,
-                &mut skip,
-            ) == 0
-            {
-                return None;
-            }
-            let memory = (gst.gst_buffer_peek_memory)(buffer, memory_index);
-            if memory.is_null() || (dmabuf.allocators.gst_is_dmabuf_memory)(memory) == 0 {
-                return None;
-            }
-            let fd = (dmabuf.allocators.gst_dmabuf_memory_get_fd)(memory);
-            if fd < 0 {
-                return None;
-            }
-            let fd = BorrowedFd::borrow_raw(fd).try_clone_to_owned().ok()?;
-            Some(gpui::DmabufPlane {
-                fd,
-                offset: u32::try_from((*memory).offset + skip).ok()?,
-                stride: u32::try_from((*meta).stride[index]).ok()?,
-            })
-        };
-        let (luma, chroma) = (plane(0)?, plane(1)?);
-        let pts = (*buffer).pts;
-        (gst.gst_mini_object_ref)(sample);
-        let owner = SampleRef { api, sample };
-        let frame = gpui::VideoFrame::nv12_dmabuf(
-            width,
-            height,
-            video_colour(colorimetry, height),
-            luma,
-            chroma,
-            modifier,
-            owner,
-        )
-        .ok()?;
-        Some(Frame {
-            pts: (pts != ffi::GST_CLOCK_TIME_NONE).then(|| Duration::from_nanos(pts)),
-            picture: Picture::Video(Arc::new(frame)),
-        })
-    }
-}
-
-#[cfg(all(feature = "karya-gpui", target_os = "linux"))]
-fn log_once(message: &str) {
-    static LOGGED: std::sync::Once = std::sync::Once::new();
-    LOGGED.call_once(|| eprintln!("gpui-av-gstreamer: {message}"));
-}
-
-/// The YUV matrix and range GPUI converts with: the stream's, or what
-/// players assume for its size when it states none (BT.601 below 720 rows).
-#[cfg(feature = "karya-gpui")]
-fn video_colour(colorimetry: Option<&str>, height: u32) -> gpui::VideoColour {
-    let info = colorimetry.map(parse_colorimetry).unwrap_or_default();
-    let matrix = match info.matrix {
-        Some(ColorMatrix::Bt601) => gpui::VideoMatrix::Bt601,
-        Some(ColorMatrix::Bt709) => gpui::VideoMatrix::Bt709,
-        Some(ColorMatrix::Bt2020) => gpui::VideoMatrix::Bt2020,
-        _ if height < 720 => gpui::VideoMatrix::Bt601,
-        _ => gpui::VideoMatrix::Bt709,
-    };
-    gpui::VideoColour {
-        matrix,
-        full_range: info.range == Some(ColorRange::Full),
     }
 }
 

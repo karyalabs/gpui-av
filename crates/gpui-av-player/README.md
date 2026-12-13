@@ -24,22 +24,17 @@ In an existing GPUI app add one dependency. The crates are unpublished.
 Keep your current GPUI platform setup. Pin the Git commit in Cargo.lock.
 
 ```toml
-# For the workspace version, gpui-pre = "=0.3.12"
+# In an app using gpui-pre and gpui-pre-platform 0.3.16
 gpui-av-player = { git = "https://github.com/karyalabs/gpui-av.git" }
 ```
 
-For a host pinned to **gpui-pre 0.3.16** such as Matty, use this line
-instead. That snapshot implements IntoElement for every Element.
-The feature omits the corresponding implementation in gpui-av.
+This workspace uses Rust 1.100.1 and stock GPUI 0.3.16 from crates.io.
+Use the same versions in your app. No GPUI patch section is needed.
+The earlier `gpui-0-3-16` feature is accepted for compatibility and
+no longer required. Check for duplicate GPUI versions with `cargo tree -d`.
 
-```toml
-gpui-av-player = { git = "https://github.com/karyalabs/gpui-av.git", features = ["gpui-0-3-16"] }
-```
-
-A separate Linux app used Matty's GPUI 0.3.16 patches and Rust 1.100.1
-to play the sample in a clipped message-sized container. Check for
-multiple versions of gpui-pre with `cargo tree -d`. Other snapshots
-between the two tested versions may have API differences.
+Hosts still on 0.3.12 can pin gpui-av to
+`1c0f3425047987ad38d49c212c57a4c48393f799` until they upgrade.
 
 ### Attachments
 

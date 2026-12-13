@@ -210,16 +210,6 @@ impl Element for Video {
 /// picture.
 struct Mounted(Option<Box<dyn Any>>);
 
-// GPUI 0.3.16 provides this implementation for every Element.
-#[cfg(not(feature = "gpui-0-3-16"))]
-impl gpui::IntoElement for Video {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Styled for Video {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
