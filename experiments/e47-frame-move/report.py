@@ -45,6 +45,11 @@ def timings(pairs):
         print(field, *(median(p[label][field] for p in pairs) for label in ("before", "after")))
 
 
+def delivery(rows):
+    within = [r for r in rows if r["cpu_percent"] < 31]
+    return len(within), sum(r["dropped"] == 0 for r in within), len(rows)
+
+
 def playback(root, names):
     index = e44["video"]["timestamps"]()
     pooled = []
@@ -67,6 +72,8 @@ def playback(root, names):
     print("pooled all")
     audit["summarize"](pooled)
     timings(pooled)
+    for label in ("before", "after"):
+        print(label, "under 31%, also zero drops, total", delivery([p[label] for p in pooled]))
 
 
 if __name__ == "__main__":

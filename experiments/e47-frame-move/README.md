@@ -231,3 +231,24 @@ peak picture clock difference was 35.79 ms and released RSS was
 160.42 MiB. Startup, seek, synchronization and loss counters measure
 different events between players. No physical timing or scanout
 claim. See [E43](../e43-audio/) for the separate audio-only comparison.
+
+## Interim CPU target
+
+After these trials we accepted 30.x% for the current milestone.
+Use raw CPU below 31% for the count. Keep the same pair exclusions
+and distinguish the runs that also reported zero drops. The
+[report](report.py) prints both counts for matched before/after
+series. This change affects interpretation only.
+
+| Full player series | Median CPU | Within target | Within target and zero drops |
+| --- | ---: | ---: | ---: |
+| Before move | 32.81% | 2/11 | 1/11 |
+| After move | 31.31% | 5/11 | 3/11 |
+| Fresh stock vs mpv, GPUI rows | 30.69% | 3/4 | 0/4 |
+| [E48](../e48-direct/) stock | 32.08% | 4/8 | 4/8 |
+| E48 immediate staging | 33.42% | 1/8 | 0/8 |
+
+The fresh reference median meets the interim CPU target. That did
+not repeat across the other series. Keep the stock renderer and
+prioritize reliable delivery and resident memory. Zero reported drops
+cannot establish physical presentation.
