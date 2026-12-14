@@ -23,6 +23,8 @@ use windows::Win32::Media::MediaFoundation::{
     CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFGetService, IMFMediaEngine,
     IMFMediaEngineClassFactory, IMFMediaEngineEx, IMFMediaEngineNotify, IMFMediaEngineNotify_Impl,
     IMFTimedText, IMFTimedTextCue, IMFTimedTextNotify, IMFTimedTextNotify_Impl, IMFTimedTextTrack,
+    MF_E_AUDIO_PLAYBACK_DEVICE_IN_USE, MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED,
+    MF_E_AUDIO_SERVICE_NOT_RUNNING, MF_E_CANNOT_CREATE_SINK, MF_E_NO_AUDIO_PLAYBACK_DEVICE,
     MF_MEDIA_ENGINE_AUDIOONLY, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_ERR_ABORTED,
     MF_MEDIA_ENGINE_ERR_DECODE, MF_MEDIA_ENGINE_ERR_ENCRYPTED, MF_MEDIA_ENGINE_ERR_NETWORK,
     MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED, MF_MEDIA_ENGINE_EVENT_CANPLAY,
@@ -137,7 +139,14 @@ impl Backend for MediaFoundationBackend {
             cx,
         )
         .map(|session| Box::new(session) as Box<dyn Session>)
-        .map_err(|error| Error::new(ErrorKind::Other, format!("media engine: {error}")))
+        .map_err(|error| {
+            let kind = if output_unavailable(error.code()) {
+                ErrorKind::OutputUnavailable
+            } else {
+                ErrorKind::Other
+            };
+            Error::new(kind, format!("media engine: {error}"))
+        })
     }
 }
 
@@ -1169,6 +1178,17 @@ fn with_stream_attribute<T>(
     }
 }
 
+fn output_unavailable(hr: HRESULT) -> bool {
+    matches!(
+        hr,
+        MF_E_CANNOT_CREATE_SINK
+            | MF_E_NO_AUDIO_PLAYBACK_DEVICE
+            | MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED
+            | MF_E_AUDIO_PLAYBACK_DEVICE_IN_USE
+            | MF_E_AUDIO_SERVICE_NOT_RUNNING
+    )
+}
+
 fn error(code: usize, hresult: HRESULT) -> Error {
     const FILE_NOT_FOUND: u32 = 0x8007_0002;
     const PATH_NOT_FOUND: u32 = 0x8007_0003;
@@ -1177,6 +1197,7 @@ fn error(code: usize, hresult: HRESULT) -> Error {
     const HTTP_NOT_FOUND: u32 = 0x8019_0194;
     const HTTP_GONE: u32 = 0x8019_019a;
     let kind = match hresult.0 as u32 {
+        _ if output_unavailable(hresult) => ErrorKind::OutputUnavailable,
         FILE_NOT_FOUND | PATH_NOT_FOUND | HTTP_NOT_FOUND | HTTP_GONE => ErrorKind::NotFound,
         HTTP_DENIED | HTTP_FORBIDDEN => ErrorKind::Unauthorized,
         // Other HTTP statuses.
@@ -1426,6 +1447,27 @@ fn frame_time(ticks: i64) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::{Duration, FrameRun, frame_time};
+
+    #[test]
+    fn output_failure_takes_precedence_over_generic_source_error() {
+        let code = super::MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize;
+        for hr in [
+            super::MF_E_CANNOT_CREATE_SINK,
+            super::MF_E_NO_AUDIO_PLAYBACK_DEVICE,
+            super::MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED,
+            super::MF_E_AUDIO_PLAYBACK_DEVICE_IN_USE,
+            super::MF_E_AUDIO_SERVICE_NOT_RUNNING,
+        ] {
+            assert_eq!(
+                super::error(code, hr).kind(),
+                super::ErrorKind::OutputUnavailable
+            );
+        }
+        assert_eq!(
+            super::error(code, super::HRESULT(0xc00d5212u32 as i32)).kind(),
+            super::ErrorKind::Unsupported
+        );
+    }
 
     #[test]
     fn media_engine_ticks_are_not_milliseconds() {

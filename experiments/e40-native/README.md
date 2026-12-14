@@ -170,3 +170,32 @@ Media Foundation could not open HEVC, VP9 or AV1 cases, including
 HDR10 and HLG, and could not create the audio sink for standalone
 AAC and Opus. The fallback run timed out on VP9/Opus WebM.
 A green job does not certify these formats.
+
+## Windows playback output
+
+A media engine source error can carry a more specific output failure.
+In particular 0xc00d36fa means that the sink could not be created.
+That alone does not identify the missing component. Report
+`ErrorKind::OutputUnavailable` and retain the original HRESULT.
+A backend can still take over before ready. If all attempts refuse,
+an absent optional GStreamer plugin no longer hides the output error.
+A device loss after ready is final, avoiding playback restarting on
+another backend. See Microsoft's [Media Foundation errors](https://learn.microsoft.com/en-us/windows/win32/medfound/media-foundation-error-codes)
+and [windows-rs bindings](https://docs.rs/windows/0.62.2/windows/Win32/Media/MediaFoundation/constant.MF_E_CANNOT_CREATE_SINK.html)
+(MIT or Apache-2.0). No third-party source copied.
+
+The native probe uses the lab's `--probe-audio` mode to report the
+opening error kind without a panic. On Windows run the normal probe
+first with mpv null output. Then install GStreamer separately and run
+
+```sh
+python experiments/e40-native/probe.py --windows-audio
+```
+
+This audio-only check requests WASAPI from mpv and repeats the same
+verified file through gpui-av's platform selection. Inspect the actual
+backend. Reject any picture submission or unmounted video replacement.
+It is possible for GStreamer to advance the clock through a dummy audio
+sink. A successful run proves neither audible output nor a working
+physical endpoint. The two attempts are independent. Preserve exit 3
+and individual errors when either fails.

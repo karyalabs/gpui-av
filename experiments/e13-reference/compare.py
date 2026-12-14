@@ -230,7 +230,7 @@ def mpv(args):
 def gpui(args):
     command = [args.lab.resolve(), CLIP]
     if args.audio:
-        command.append("--audio")
+        command.append("--probe-audio" if getattr(args, "probe_audio", False) else "--audio")
     elif not args.unmounted:
         command.append("--lifecycle" if args.lifecycle else "--controls")
     env = dict(os.environ, GPUI_AV_MEMORY="1") if getattr(args, "memory", False) else None
@@ -258,6 +258,8 @@ def gpui(args):
 
 def validate_gpui(row, args):
     expected = {"darwin": "avfoundation", "win32": "mediafoundation"}.get(sys.platform, "gstreamer")
+    if "open_failure" in row:
+        raise RuntimeError(f"audio open failed: {row}")
     if row.get("backend") != expected:
         raise RuntimeError(f"expected {expected}, got {row}")
     presenter = "surface" if expected == "avfoundation" else "image"

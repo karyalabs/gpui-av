@@ -17,6 +17,9 @@ pub enum ErrorKind {
     /// a kind of source it does not take (for example request headers where
     /// the platform cannot send them).
     Unsupported,
+    /// The backend could not create or keep a playback output. Check
+    /// the output device and service before asking for a different file.
+    OutputUnavailable,
     /// The media started to load and then failed: truncated or corrupt data.
     Decode,
     /// Anything else the backend reports.
@@ -35,6 +38,7 @@ pub enum ErrorKind {
 ///         ErrorKind::Unauthorized => "Sign in again.",
 ///         ErrorKind::NotFound => "This video is gone.",
 ///         ErrorKind::Network => "Check the connection.",
+///         ErrorKind::OutputUnavailable => "Check your playback device.",
 ///         ErrorKind::Unsupported => "This video's format cannot play here.",
 ///         _ => "This video cannot play.",
 ///     }
