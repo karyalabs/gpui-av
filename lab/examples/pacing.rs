@@ -11,6 +11,8 @@ use gpui::{
 use gpui_av::{PlaybackState, PlayerEvent, Source, VideoPlayer, video};
 use serde_json::json;
 
+#[path = "support/captions.rs"]
+mod captions;
 #[path = "support/memory.rs"]
 mod memory;
 #[path = "../src/metrics.rs"]
@@ -83,7 +85,8 @@ fn main() {
             .nth(2)
             .and_then(|s| s.into_string().ok());
         let bursts = mode.as_deref() == Some("--seek-bursts");
-        let lifecycle = bursts || mode.as_deref() == Some("--lifecycle");
+        let captions = mode.as_deref() == Some("--captions");
+        let lifecycle = captions || bursts || mode.as_deref() == Some("--lifecycle");
         let profile = matches!(mode.as_deref(), Some("--profile" | "--profile-blank"));
         let controls = mode.as_deref() == Some("--profile")
             || lifecycle
@@ -107,6 +110,9 @@ fn main() {
                 let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
                 player.update(cx, |player, cx| {
                     player.set_muted(true, cx);
+                    if captions {
+                        player.select_text_track(Some(0));
+                    }
                     player.play();
                 });
                 let controls = controls.then(|| {
@@ -163,6 +169,9 @@ fn main() {
             };
             let (renders, start, position, backend) = view.read_with(cx, snapshot);
             assert!(start.frames_presented > 0, "no picture after warmup");
+            if captions {
+                view.read_with(cx, |v, cx| captions::check(v.player.read(cx), "Orchard"));
+            }
             let server_start = server_cpu();
             let cpu = metrics::cpu_time().expect("process CPU time");
             let wall = Instant::now();
@@ -259,15 +268,26 @@ fn main() {
                 row["first_picture_ms"] = json!(first_picture_ms);
                 let player = view.read_with(cx, |v, _| v.player.clone());
                 let ms = Duration::from_millis;
+                if captions {
+                    player.read_with(cx, |p, _| captions::check(p, "Forest"));
+                }
                 player.update(cx, |p, _| p.pause());
                 cx.background_executor().timer(ms(250)).await;
                 let still = player.read_with(cx, |p, _| p.position());
                 let baseline = metrics::cpu_time().unwrap();
+                let switches = captions.then(captions::switches).flatten();
                 let idle = Instant::now();
                 cx.background_executor().timer(ms(2000)).await;
                 let used = (metrics::cpu_time().unwrap() - baseline).as_secs_f64();
                 row["paused_cpu_percent"] = json!(100. * used / idle.elapsed().as_secs_f64());
+                if captions {
+                    row["paused_switches"] =
+                        json!(switches.and_then(|start| captions::switches()?.checked_sub(start)));
+                }
                 player.read_with(cx, |p, _| {
+                    if captions {
+                        captions::check(p, "Forest");
+                    }
                     assert_eq!(p.state(), &PlaybackState::Paused);
                     assert!(p.position().abs_diff(still) < ms(100));
                 });

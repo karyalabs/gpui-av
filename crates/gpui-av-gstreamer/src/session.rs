@@ -166,15 +166,13 @@ impl GstSession {
                     }
                     #[cfg(target_os = "linux")]
                     if let Some(signal) = &bus {
-                        // Text samples, header rejection and truncated video
-                        // can arrive separately from bus messages. Keep the
-                        // original cadence during setup and caption playback.
+                        // Keep the short deadline during transitions. In steady
+                        // state, caption reads drain their own samples. The
+                        // fallback covers unmounted cues and truncated video.
                         let delay = inner
                             .try_borrow()
                             .ok()
-                            .filter(|i| {
-                                i.loaded && !i.text_on && !i.buffering && i.seeking.is_none()
-                            })
+                            .filter(|i| i.loaded && !i.buffering && i.seeking.is_none())
                             .map_or(POLL_INTERVAL, |_| Duration::from_millis(250));
                         drop(inner);
                         let timer = cx.background_executor().timer(delay);
@@ -203,6 +201,12 @@ impl GstSession {
 }
 
 impl Inner {
+    fn collect_cues(&mut self) {
+        while let Some(cue) = self.pipeline.take_cue() {
+            self.cues.push(cue);
+        }
+    }
+
     fn poll(&mut self) {
         if self.failed {
             return;
@@ -218,9 +222,7 @@ impl Inner {
             self.fail(error);
             return;
         }
-        while let Some(cue) = self.pipeline.take_cue() {
-            self.cues.push(cue);
-        }
+        self.collect_cues();
         while let Some(message) = self.pipeline.pop() {
             match self.pipeline.read(&message) {
                 Event::Error(error) => {
@@ -706,11 +708,15 @@ impl Session for GstSession {
     }
 
     fn text(&self) -> Option<SharedString> {
-        let inner = self.inner.borrow();
-        if !inner.text_on {
+        if !self.inner.borrow().text_on {
             return None;
         }
-        inner.cues.at(self.position())
+        // Samples arrive independently of bus messages. Check the
+        // nonblocking text sink on demand, even between timer ticks.
+        let position = self.position();
+        let mut inner = self.inner.borrow_mut();
+        inner.collect_cues();
+        inner.cues.at(position)
     }
 
     fn position(&self) -> Duration {
@@ -1147,9 +1153,18 @@ mod tests {
         });
         let start = Instant::now();
         let mut saw_cue = false;
+        // Keep GPUI time frozen. After startup, do not even dispatch
+        // foreground events until the cue has appeared and expired.
+        // Reading the clock and caption must suffice between bus wakes.
         loop {
-            cx.executor().advance_clock(Duration::from_millis(10));
             cx.run_until_parked();
+            if player.read_with(cx, |p, _| p.state() == &PlaybackState::Playing) {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(8));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        loop {
             let (position, cue) = player.read_with(cx, |p, _| {
                 assert!(
                     !matches!(p.state(), PlaybackState::Failed(_)),
