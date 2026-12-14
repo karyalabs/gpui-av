@@ -23,6 +23,7 @@ class SoundTests(unittest.TestCase):
     def test_reject_unmatched_routes(self):
         self.assertEqual(report.validate(self.reference, {}), (5, {}))
         for row in (dict(self.reference, ao="null"), dict(self.reference, window=[640, 360]),
+                    dict(self.reference, start_picture_ns=3_083_333_333),
                     dict(self.stock, blank_bar=True), dict(self.stock, seek_samples_ms=[]),
                     dict(self.stock, start_picture_ns=1_600_000_000), dict(self.stock, matches=[])):
             with self.assertRaises(ValueError):

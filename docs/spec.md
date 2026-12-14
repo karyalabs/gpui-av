@@ -228,6 +228,14 @@ Work in this order. Close an item with linked measurements or tests.
    by a paired median of 1.13 MiB. CPU fell in two pairs and losses
    rose from one to four. Keep stock defaults. Measure cold audio
    clock startup separately from first picture and check physical sync.
+   [E45](../experiments/e45-sampling/) combines verified opaque
+   sampling with compact first mask pages. Across seven matched
+   pairs, stock → patch CPU was 33.53% → 30.22% and RSS 168.57 →
+   160.77 MiB. Losses were 21 → 10, with 18 stock losses in one
+   run. Exclude one additional pair with a late start and three
+   unexplained intervals. Eight RGB checks matched. Keep stock GPUI.
+   Check the mask savings separately in populated hosts and measure
+   opacity scan cost on higher resolutions before proposing upstream.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

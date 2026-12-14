@@ -13,7 +13,7 @@ video = runpy.run_path(str(HERE.parent / "e35-accounting/compare.py"))
 def validate(row, index):
     if not 9.5 <= row["media_seconds"] <= 10.5:
         raise ValueError("bad media time")
-    if not 3_000_000_000 <= row["start_picture_ns"] < 3_083_333_334:
+    if not 3_000_000_000 <= row["start_picture_ns"] < 3_083_333_333:
         raise ValueError("different scene after warmup")
     delta = audio["soundtrack"](row)
     if row["player"] == "mpv":
