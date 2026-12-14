@@ -54,6 +54,11 @@ pub struct HttpStream {
 /// Fetches a URL with the source's headers (on the source's origin only,
 /// redirects included). It blocks; the proxy calls it on its own threads.
 pub trait Fetch: Send + Sync + 'static {
+    /// Signals proxy shutdown. Implementations that can interrupt blocking
+    /// requests should cancel all current and future reads for this proxy.
+    /// Called on the dropping thread, so do not wait for requests to finish.
+    fn cancel(&self) {}
+
     /// GETs `url`, for bytes `start` to `end` (inclusive, or to the end)
     /// when `range` is given.
     fn get(&self, url: &str, range: Option<(u64, Option<u64>)>) -> io::Result<HttpResponse>;
@@ -210,6 +215,7 @@ impl HlsProxy {
 impl Drop for HlsProxy {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.shared.fetch.cancel();
         // Wake the accepting thread so it sees the flag.
         if let Err(error) = TcpStream::connect(self.address) {
             eprintln!("gpui-av-remux: waking the HLS proxy to stop failed: {error}");

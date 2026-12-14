@@ -197,6 +197,8 @@ library!(Soup {
 });
 
 library!(Gio {
+    g_cancellable_new: unsafe extern "C" fn() -> *mut c_void,
+    g_cancellable_cancel: unsafe extern "C" fn(*mut c_void),
     g_input_stream_read: unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_void, *mut *mut GError) -> isize,
     g_input_stream_close: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut GError) -> gboolean,
 });
