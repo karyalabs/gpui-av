@@ -19,6 +19,8 @@ use smallvec::SmallVec;
 use crate::ffi::{self, Api, GstMessage};
 
 mod diagnostics;
+#[cfg(feature = "short-queue")]
+mod queue;
 
 /// Convert on the streaming thread for small AVC frames. Larger or
 /// unknown streams keep automatic parallelism. Both branches apply the
@@ -262,6 +264,10 @@ impl Pipeline {
                 diagnostics::watch_decoders(api, playbin);
             }
             let serial = video.is_some_and(small_avc);
+            #[cfg(feature = "short-queue")]
+            if serial && local && !audio_only {
+                queue::watch(api, playbin);
+            }
             if serial {
                 (gobject.g_signal_connect_data)(
                     playbin,

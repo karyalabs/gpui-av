@@ -56,6 +56,27 @@ def cpu(proc):
     return times.user + times.system
 
 
+def rollup(text):
+    """Use the same kernel counters and units as lab/examples/support/memory.rs."""
+    fields = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2] == "kB":
+            fields[parts[0]] = int(parts[1])
+    return {
+        "rss_kib": fields["Rss:"],
+        "private_kib": fields["Private_Clean:"] + fields["Private_Dirty:"],
+        "pss_kib": fields["Pss:"],
+        "anonymous_pss_kib": fields.get("Pss_Anon:"),
+        "file_pss_kib": fields.get("Pss_File:"),
+        "shmem_pss_kib": fields.get("Pss_Shmem:"),
+    }
+
+
+def memory(proc):
+    return rollup(Path(f"/proc/{proc.pid}/smaps_rollup").read_text())
+
+
 def sample(proc, ipc, args, started):
     audio = args.audio
     wait_for(lambda: not ipc.get("idle-active") and ipc.restarts > 0)
@@ -89,6 +110,8 @@ def sample(proc, ipc, args, started):
         details[k] = ipc.get(k) - before[k]
     if not audio:
         details["end_avsync_ms"] = ipc.get("avsync") * 1000
+    if args.memory:
+        details["active_memory"] = memory(proc)
     ipc.call("set_property", "pause", True)
     time.sleep(.25)
     idle_cpu, idle = cpu(proc), time.monotonic()
@@ -102,6 +125,11 @@ def sample(proc, ipc, args, started):
                    rss_mib=rss, paused_cpu_percent=idle_percent,
                    seek_ms=1000 * (time.monotonic() - seek),
                    first_clock_ms=1000 * (first - started))
+    if args.memory:
+        ipc.call("stop")
+        wait_for(lambda: ipc.get("idle-active"))
+        time.sleep(.5)
+        details["released_memory"] = memory(proc)
     return details
 
 
@@ -175,7 +203,8 @@ def mpv(args):
 def gpui(args):
     result = subprocess.check_output(
         [args.lab.resolve(), CLIP, "--audio" if args.audio else ("--lifecycle" if args.lifecycle else "--controls")],
-        timeout=45, text=True)
+        timeout=45, text=True,
+        env=dict(os.environ, GPUI_AV_MEMORY="1") if getattr(args, "memory", False) else None)
     row = json.loads(result)
     expected = {"darwin": "avfoundation", "win32": "mediafoundation"}.get(sys.platform, "gstreamer")
     if row.get("backend") != expected:
@@ -195,11 +224,15 @@ def main():
     parser.add_argument("--mpv", default="mpv")
     parser.add_argument("--audio", action="store_true")
     parser.add_argument("--lifecycle", action="store_true", help="include startup, drift, idle, seek and teardown in GPUI video")
+    parser.add_argument("--memory", action="store_true",
+                        help="Linux smaps_rollup during playback and 500 ms after stop")
     parser.add_argument("--ao", default="auto")
     parser.add_argument("--vo", default="gpu-next")
     parser.add_argument("--hwdec", default="auto-safe")
     parser.add_argument("--software-vulkan", action="store_true")
     args = parser.parse_args()
+    if args.memory and (sys.platform != "linux" or not (args.lifecycle or args.audio)):
+        parser.error("--memory requires Linux with --lifecycle or --audio")
     if args.audio and (args.lifecycle or args.software_vulkan):
         parser.error("use --audio alone with the backend example")
     if not CLIP.exists() or sha256(CLIP.read_bytes()).hexdigest() != DIGEST:
@@ -209,11 +242,23 @@ def main():
         row = run(args)
         if abs(row["media_seconds"] - 10) > .5:
             raise RuntimeError(f"stalled playback: {row}")
+        if args.memory:
+            for phase in ("active_memory", "released_memory"):
+                snapshot = row.get(phase)
+                if not snapshot or not snapshot.get("rss_kib"):
+                    raise RuntimeError(f"missing {phase} for {run.__name__}")
         groups[run.__name__].append(row)
         print(json.dumps({"player": run.__name__, **row}), flush=True)
     for name, rows in groups.items():
         medians = {key: statistics.median(row[key] for row in rows)
                    for key, value in rows[0].items() if type(value) in (int, float)}
+        if args.memory:
+            for phase in ("active_memory", "released_memory"):
+                medians[phase] = {
+                    key: statistics.median(row[phase][key] for row in rows)
+                    for key in rows[0][phase]
+                    if all(row[phase].get(key) is not None for row in rows)
+                }
         print(json.dumps({"median": name, **medians}))
 
 

@@ -20,6 +20,12 @@
 //! negotiate progressive 8-bit I420 for small local AVC files and defer
 //! conversion until a display image is needed. The default remains BGRA.
 //!
+//! The experimental `short-queue` Cargo feature reduces decoded video
+//! read-ahead from three frames to one on eligible local SD AVC streams
+//! (system-memory I420 at up to 30 fps). This can save memory at the
+//! cost of less scheduling slack. It leaves audio-only sessions and
+//! network buffering alone. Enable stats to confirm queue changes.
+//!
 //! Set `GPUI_AV_GSTREAMER_STATS=1` before opening a session to log
 //! decoder factories with static output pads, negotiated formats and
 //! memory features, plus copy and paint counters at teardown. The caps

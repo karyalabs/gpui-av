@@ -47,6 +47,11 @@ python3 experiments/e13-reference/compare.py target/release/examples/pacing --li
 python3 experiments/e13-reference/compare.py target/release/examples/backend --audio
 ```
 
+On Linux, add `--memory` to `--audio` or `--lifecycle` to record
+private and proportional memory during playback and after stopping.
+Requires access to smaps_rollup for the lab process and mpv child.
+See [E20](../e20-memory/) for definitions, limits and reference data.
+
 Use the .exe paths on Windows. The runner uses Unix sockets on Linux
 and macOS and a private named pipe on Windows. Confirm the measured
 window dimensions, actual audio route, hardware decoder and presenter

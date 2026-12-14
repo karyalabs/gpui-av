@@ -305,8 +305,10 @@ library!(Gst {
     gst_message_parse_qos_stats: unsafe extern "C" fn(*mut GstMessage, *mut c_int, *mut u64, *mut u64),
     gst_message_get_structure: unsafe extern "C" fn(*mut GstMessage) -> *const c_void,
     gst_tag_list_get_string: unsafe extern "C" fn(*const c_void, *const c_char, *mut *mut c_char) -> gboolean,
+    #[cfg(feature = "short-queue")]
+    gst_pad_get_parent_element: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     gst_pad_get_current_caps: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    #[cfg(all(test, feature = "planar"))]
+    #[cfg(all(test, any(feature = "planar", feature = "short-queue")))]
     gst_caps_from_string: unsafe extern "C" fn(*const c_char) -> *mut c_void,
     gst_caps_get_structure: unsafe extern "C" fn(*const c_void, c_uint) -> *const c_void,
     gst_structure_get_name: unsafe extern "C" fn(*const c_void) -> *const c_char,

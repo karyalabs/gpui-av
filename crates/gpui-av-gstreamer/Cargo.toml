@@ -11,6 +11,8 @@ publish.workspace = true
 [features]
 # Experimental late conversion for local SD AVC on Linux. See E14.
 planar = []
+# Reduce decoded read-ahead on small local AVC movies. See E20.
+short-queue = []
 
 [lints]
 workspace = true
