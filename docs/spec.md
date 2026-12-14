@@ -70,7 +70,11 @@ Work in this order. Close an item with linked measurements or tests.
    of the same picture and 8.70% when redrawing the empty window.
    Explicit mip level zero in the GPUI image shader raised median
    playback CPU from 36.21% to 40.48% and RSS from 170.31 to 171.15
-   MiB. Keep stock sampling. Measure blending and presentation next.
+   MiB. Keep stock sampling. [E19](../experiments/e19-opaque/)
+   compared a second pipeline for verified opaque images. Median CPU
+   fell from 37.05% to 36.18% pooled across eight pairs, but the repeat
+   lost on CPU and RSS rose from 170.35 to 171.91 MiB overall. Keep
+   stock blending. Profile presentation and memory residency next.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
    patch optional. Propose a minimal upstream GPUI change if it wins.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
@@ -786,6 +790,7 @@ question; when it is done, the answer is folded into this spec.
 | E16 | Can playback avoid fully clipped uploads? | [GPUI clipping and paused return](../experiments/e16-clipping/), verified on Linux software Vulkan. |
 | E17 | Can older image storage be reused profitably? | [CPU buffer and frame lifetime comparison](../experiments/e17-lifetime/). Keep explicit retirement and stock GPUI. |
 | E18 | What does repainting an unchanged picture cost? | [Composition measurements and shader experiment](../experiments/e18-composition/). |
+| E19 | Should verified opaque images skip blending? | [Pixel parity fixture and two paired series](../experiments/e19-opaque/). Keep the optional patch in the lab. |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3
