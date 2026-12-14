@@ -506,12 +506,12 @@ fn main() {
                 cx.background_executor().timer(ms(250)).await;
                 let still = player.read_with(cx, |p, _| p.position());
                 let baseline = metrics::cpu_time().unwrap();
-                let switches = captions.then(captions::switches).flatten();
+                let switches = captions::switches();
                 let idle = Instant::now();
                 cx.background_executor().timer(ms(2000)).await;
                 let used = (metrics::cpu_time().unwrap() - baseline).as_secs_f64();
                 row["paused_cpu_percent"] = json!(100. * used / idle.elapsed().as_secs_f64());
-                if captions {
+                if switches.is_some() {
                     row["paused_switches"] =
                         json!(switches.and_then(|start| captions::switches()?.checked_sub(start)));
                 }

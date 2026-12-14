@@ -163,7 +163,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         cx.background_executor().timer(wait(250)).await;
         let paused = player.read_with(cx, |p, _| p.position());
         let cpu = metrics::cpu_time().unwrap();
-        let switches = (captions || audio).then(captions::switches).flatten();
+        let switches = captions::switches();
         let idle = Instant::now();
         cx.background_executor().timer(wait(2000)).await;
         let idle_cpu =
@@ -211,7 +211,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         if let Some(startup) = startup {
             result["startup"] = startup;
         }
-        if captions || audio {
+        if let Some(switches) = switches {
             result["paused_switches"] = json!(switches);
         }
         if let Some(active) = memory {
