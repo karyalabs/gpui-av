@@ -116,6 +116,17 @@ and standalone audio. The runner needs GStreamer base, good, bad and
 libav plugins, libsoup 3, FFmpeg and sha256sum. A passing assertion does
 not rule out native diagnostics. Inspect stderr for critical errors.
 
+## Alternate audio and embedded captions
+
+Run `bash scripts/make-desktop-tracks.sh "$clip" tracks.mp4`, then
+`"$bin/desktop-smoke" tracks tracks.mp4`. This adapts Karya Labs’
+[E27 fixture](../experiments/e27-tracks/fixture.sh) under the project’s
+[MIT license](../LICENSE). The same eight-second MP4 contains two AAC
+tracks and a timed text cue. The test selects the other audio track,
+checks the actual caption text and disables it during the cue. It checks
+the reported audio selection. Checking the decoded signal or listening
+to the track requires a separate test.
+
 ## Repeated attachment lifecycle
 
 Run `"$bin/desktop-smoke" lifecycle "$clip" voice.wav` in one process.

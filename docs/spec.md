@@ -78,6 +78,10 @@ The Matty loopback test passed on Mattermost 10.5 with the seeded account.
 All 20 Linux decoder checks passed their assertions. Mixed-rate audio
 switching still emitted GStreamer audio metadata diagnostics.
 
+The [packaged MP4 track test](desktop-release.md#alternate-audio-and-embedded-captions)
+passed on Linux with the expected second audio track, embedded cue and
+dismissal. Check the same generated MP4 on Windows and macOS.
+
 For gate 5, the [repeated attachment check](desktop-release.md#repeated-attachment-lifecycle)
 released all 300 players over 100 cycles on Linux. File descriptors
 held at 21, threads settled at 20 and neither file stayed open. Resident

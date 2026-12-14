@@ -2,7 +2,7 @@
 //! a real platform event loop and no controls or window.
 use gpui::{App, AsyncApp, Entity};
 use gpui_av_platform::{
-    PlaybackState, PlayerEvent, Source, VideoPlayer, audio_player, media_player,
+    PlaybackState, PlayerEvent, Source, TrackKind, VideoPlayer, audio_player, media_player,
 };
 use std::{
     cell::Cell,
@@ -35,6 +35,40 @@ async fn wait_for(
             .timer(Duration::from_millis(20))
             .await;
     }
+}
+
+async fn tracks(cx: &mut AsyncApp, player: &Entity<VideoPlayer>) {
+    wait_for(cx, player, "track discovery", |p| {
+        let count = |kind| p.info().tracks.iter().filter(|t| t.kind == kind).count();
+        p.state() == &PlaybackState::Playing
+            && count(TrackKind::Audio) == 2
+            && count(TrackKind::Text) == 1
+    })
+    .await;
+    let next = player.update(cx, |p, _| {
+        println!("backend={} tracks={:?}", p.backend_name(), p.info().tracks);
+        let next = match p.info().audio_track {
+            Some(0) => 1,
+            Some(1) => 0,
+            _ => panic!("no active audio track"),
+        };
+        p.select_audio_track(next);
+        p.select_text_track(Some(0));
+        next
+    });
+    wait_for(cx, player, "alternate audio and embedded text", |p| {
+        p.info().audio_track == Some(next)
+            && p.info().text_track == Some(0)
+            && p.text().is_some_and(|cue| cue.trim() == "Orchard")
+    })
+    .await;
+    player.update(cx, |p, _| p.select_text_track(None));
+    wait_for(cx, player, "caption dismissal", |p| {
+        p.info().text_track.is_none() && p.text().is_none()
+    })
+    .await;
+    player.update(cx, |p, cx| p.close(cx));
+    println!("track selection, embedded cue and dismissal passed");
 }
 
 async fn lifecycle(cx: &mut AsyncApp, video: std::path::PathBuf, audio: std::path::PathBuf) {
@@ -136,7 +170,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let mode = args
         .next()
-        .expect("video, audio, lifecycle, http or denied");
+        .expect("video, audio, tracks, lifecycle, http or denied");
     let audio = mode == "audio";
     let denied = mode == "denied";
     let passed = Rc::new(Cell::new(false));
@@ -165,7 +199,7 @@ fn main() -> ExitCode {
                 },
             )
         } else {
-            assert!(audio || mode == "video");
+            assert!(audio || mode == "video" || mode == "tracks");
             Source::file(args.next().expect("path to a clip over five seconds"))
         };
         let player = if audio {
@@ -188,6 +222,12 @@ fn main() -> ExitCode {
             p.play();
         });
         cx.spawn(async move |cx| {
+            if mode == "tracks" {
+                tracks(cx, &player).await;
+                done.set(true);
+                cx.update(|cx| cx.quit());
+                return;
+            }
             if denied {
                 let deadline = Instant::now() + Duration::from_secs(20);
                 loop {
