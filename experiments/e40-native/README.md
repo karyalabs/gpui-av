@@ -101,3 +101,26 @@ process CPU, 126.16 MiB RSS and 94 renderer drops in ten seconds.
 Reject this as a smooth playback baseline. Retest audio with an output
 device, isolate seek completion and preserve active measurements if a
 later phase fails. No hardware or HDR verification here.
+
+## Windows paused seeks
+
+The [checkpoint run](https://github.com/karyalabs/gpui-av/actions/runs/49216096341)
+used 871e4d5. [Windows](windows-before-ticks.jsonl) submitted 240
+pictures in 10.005 seconds at 52.47% CPU and 84.40 MiB working set.
+The backend did not count skipped frames. The first paused seek moved
+the clock to four seconds but produced no picture or completion event
+within three seconds. The separate trace showed event 16 (seeking)
+and 18 (time update) without 17 (seeked). mpv used software decode,
+347.50% CPU and 127.68 MiB with 42 renderer drops. Audio sink creation
+still failed in Media Foundation. [macOS](macos-checkpoints.jsonl)
+delivered 270 pictures over 11.23 seconds and failed the time check.
+
+Test a bounded wakeup for mounted views like the existing gpui-av
+[AVFoundation session](../../crates/gpui-av-avfoundation/src/macos/session.rs).
+Check for a new frame while paused for at most one second following
+a seek. Preserve the normal engine completion event. Record timestamps
+from Microsoft's [OnVideoStreamTick](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengine-onvideostreamtick)
+only on successful frame copies, in 100 ns units. Uses existing
+Microsoft windows-rs bindings under the MIT or Apache-2.0 license.
+No external source or media copied. Hosted runners can change between
+jobs. Use these runs for functional checks, not speed comparisons.

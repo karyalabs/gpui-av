@@ -44,7 +44,8 @@ class ProbeTest(TestCase):
 
     def test_lifecycle(self):
         args = argparse.Namespace(lab=probe.Path("pacing"), audio=False, unmounted=False)
-        sample = dict(backend="mediafoundation", presenter="image", blank_bar=False, presented=240)
+        sample = dict(backend="mediafoundation", presenter="image", blank_bar=False, presented=240,
+                      seek_failure={"target_seconds": 4})
 
         def checkpoint(phase):
             return (json.dumps(dict(checkpoint=phase, metrics=sample)) + "\n").encode()

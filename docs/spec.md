@@ -49,7 +49,10 @@ Work in this order. Close an item with linked measurements or tests.
    sampling window. Windows failed audio sink creation and a paused
    video seek. E40 now preserves completed phases through a failed
    seek or process exit and separates Windows event tracing from
-   timing. Fix and retest before comparing native video.
+   timing. On Windows the clock reached 4 s without a seek event
+   or a new picture. Test a bounded request for video frames during
+   paused seeks and record the Media Foundation picture timestamp.
+   Verify the event, picture and clock before accepting completion.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and

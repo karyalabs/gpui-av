@@ -475,6 +475,7 @@ fn main() {
                                     "event_seconds": done.get().map(|t| t.as_secs_f64()),
                                     "position_seconds": pos.as_secs_f64(),
                                     "new_frames": stats.frames_presented.saturating_sub(before),
+                                    "picture_seconds": stats.last_frame_pts.map(|t| t.as_secs_f64()),
                                     "paused": state == PlaybackState::Paused,
                                 });
                                 checkpoint("seek_timeout", &row);
