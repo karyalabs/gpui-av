@@ -18,7 +18,7 @@ that integration reveals. Keep Mattermost policy out of the library.
    the controls crate. Use `media_player(source, cx)` and
    `audio_player(source, cx)` directly. Both respect host overrides.
    Keep the core crate available for custom backends.
-2. [ ] **Matty desktop.** Track [Matty #1987](https://github.com/karyalabs/matty/issues/1987).
+2. [x] **Matty desktop.** Track [Matty #1987](https://github.com/karyalabs/matty/issues/1987).
    Start at [open_saved](https://github.com/karyalabs/matty/blob/08738db/crates/matty-app/src/main_window.rs#L3147-L3197)
    after [authenticated download](https://github.com/karyalabs/matty/blob/08738db/crates/matty-sync/src/download.rs).
    Also test local composer files before upload.
@@ -49,16 +49,24 @@ that integration reveals. Keep Mattermost policy out of the library.
 
 ### Candidate evidence
 
+See the [0.1.0 candidate notes](../CHANGELOG.md) and [desktop prerequisites](../README.md#desktop-prerequisites).
 Follow the [desktop checks](desktop-release.md) for the packaged consumer,
 native transport and Matty validation. The eight library manifests now use
-0.1.0 and include the MIT notice. Publication remains disabled. Keep gates
-2–6 open until the remaining platform, network and lifecycle checks have
-evidence.
+0.1.0 and include the MIT notice. Publication remains disabled.
+
+[Matty #1995](https://github.com/karyalabs/matty/pull/1995) and
+[Matty #1996](https://github.com/karyalabs/matty/pull/1996) cover gate 2.
+The [Linux consumer checks](desktop-release.md#consumer-evidence) passed
+on the preview branch. Review and merge into Matty remain separate.
+Only the disposable Mattermost test used a real server. Device output
+belongs to gate 3.
 
 The [Windows backend suite](https://github.com/karyalabs/gpui-av/actions/runs/49288305236/job/151648889999)
 found that draining hidden video lets the engine jump to the final clock
-time for a truncated MP4. Check local MP4 media box sizes during the
-existing background metadata read and retain the Decode regression test.
+time for a truncated MP4. [#137](https://github.com/karyalabs/gpui-av/pull/137)
+checks local MP4 media box sizes during the existing background metadata
+read. The [original Decode test](https://github.com/karyalabs/gpui-av/actions/runs/49290203771/job/151655360738)
+passed after the fix.
 This check covers explicit media overruns among the first 32 boxes in
 files starting with ftyp. It cannot detect every kind of corruption.
 
@@ -81,7 +89,10 @@ headers, credential routing across redirects, signed URL redaction and
 permission errors. GStreamer needs libsoup 3 for authenticated HTTP(S).
 The Linux fixed-proxy test passed 26 requests including HLS segments,
 an invalid credential and same-origin and cross-origin redirects.
-The Matty loopback test passed on Mattermost 10.5 with the seeded account.
+[AVFoundation HTTP tests](https://github.com/karyalabs/gpui-av/actions/runs/49289630876/job/151653358794)
+passed authenticated range seeks, same-origin and cross-origin redirect
+checks, a dropped connection and playlist authorization. The Matty
+loopback test passed on Mattermost 10.5 with the seeded account.
 All 20 Linux decoder checks passed their assertions. Mixed-rate audio
 switching still emitted GStreamer audio metadata diagnostics.
 
