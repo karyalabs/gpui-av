@@ -11,5 +11,5 @@ ffmpeg -nostdin -loglevel error -i "$clip" -f lavfi -i sine=frequency=640:durati
     -i "$dir/cue.srt" -t 8 -map 0:v:0 -map 0:a:0 -map 1:a -map 2:s \
     -c copy -c:a:1 aac -c:s mov_text -metadata:s:a:0 language=eng \
     -metadata:s:a:1 language=fra -metadata:s:s:0 language=eng \
-    -disposition:a:0 default -disposition:a:1 0 -disposition:s:0 0 \
+    -disposition:a:0 default -disposition:a:1 0 -disposition:s:0 default \
     -movflags +faststart "$out"

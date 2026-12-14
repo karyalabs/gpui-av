@@ -22,10 +22,12 @@ async fn wait_for(
         if player.read_with(cx, |p, _| {
             assert!(
                 !matches!(p.state(), PlaybackState::Failed(_)) && Instant::now() < deadline,
-                "{step} on {} at {:?} failed or timed out in {:?}",
+                "{step} on {} at {:?} failed or timed out in {:?}, info={:?}, cue={:?}",
                 p.backend_name(),
                 p.position(),
-                p.state()
+                p.state(),
+                p.info(),
+                p.text()
             );
             ready(p)
         }) {
@@ -46,22 +48,32 @@ async fn tracks(cx: &mut AsyncApp, player: &Entity<VideoPlayer>) {
     })
     .await;
     let next = player.update(cx, |p, _| {
-        println!("backend={} tracks={:?}", p.backend_name(), p.info().tracks);
+        println!("backend={} info={:?}", p.backend_name(), p.info());
         let next = match p.info().audio_track {
             Some(0) => 1,
             Some(1) => 0,
             _ => panic!("no active audio track"),
         };
         p.select_audio_track(next);
-        p.select_text_track(Some(0));
         next
     });
-    wait_for(cx, player, "alternate audio and embedded text", |p| {
+    wait_for(cx, player, "alternate audio", |p| {
         p.info().audio_track == Some(next)
-            && p.info().text_track == Some(0)
-            && p.text().is_some_and(|cue| cue.trim() == "Orchard")
     })
     .await;
+    player.update(cx, |p, _| p.select_text_track(Some(0)));
+    wait_for(cx, player, "enable captions", |p| {
+        p.info().text_track == Some(0)
+    })
+    .await;
+    wait_for(cx, player, "embedded text", |p| {
+        p.text().is_some_and(|cue| cue.trim() == "Orchard")
+    })
+    .await;
+    assert_eq!(
+        player.read_with(cx, |p, _| p.info().audio_track),
+        Some(next)
+    );
     player.update(cx, |p, _| p.select_text_track(None));
     wait_for(cx, player, "caption dismissal", |p| {
         p.info().text_track.is_none() && p.text().is_none()
