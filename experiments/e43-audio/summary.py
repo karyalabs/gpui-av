@@ -16,6 +16,10 @@ def validate(row):
             raise ValueError("mpv route changed")
     elif (row["backend"] != "gstreamer" or row["presented"] or row["unmounted"]):
         raise ValueError("unexpected backend or video activity")
+    return soundtrack(row)
+
+
+def soundtrack(row):
     if row["monitor"]["stream"] != "float32le 2ch 22050Hz":
         raise ValueError("unexpected stream format")
     matches = row["matches"]

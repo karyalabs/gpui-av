@@ -152,7 +152,9 @@ fn main() {
             });
         // E40 reads these rows even if the process fails during a later phase.
         let probe = mode.as_deref() == Some("--probe-lifecycle");
-        let lifecycle = probe
+        let with_sound = mode.as_deref() == Some("--lifecycle-with-sound");
+        let lifecycle = with_sound
+            || probe
             || resume
             || panel.is_some()
             || captions
@@ -180,7 +182,7 @@ fn main() {
             move |_, cx| {
                 let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
                 player.update(cx, |player, cx| {
-                    player.set_muted(true, cx);
+                    player.set_muted(!with_sound, cx);
                     if captions {
                         player.select_text_track(Some(0));
                     }
@@ -240,7 +242,15 @@ fn main() {
                         .await;
                 }
                 let first = started.elapsed().as_secs_f64() * 1000.;
-                cx.background_executor().timer(Duration::from_secs(3)).await;
+                if with_sound {
+                    // The first picture can precede the audio device clock by seconds.
+                    while view.read_with(cx, snapshot).1.last_frame_pts < Some(Duration::from_secs(3)) {
+                        assert!(warmup.elapsed() < Duration::from_secs(15), "video clock stalled");
+                        cx.background_executor().timer(Duration::from_millis(5)).await;
+                    }
+                } else {
+                    cx.background_executor().timer(Duration::from_secs(3)).await;
+                }
                 Some(first)
             } else {
                 cx.background_executor().timer(Duration::from_secs(3)).await;

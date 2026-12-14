@@ -221,6 +221,13 @@ Work in this order. Close an item with linked measurements or tests.
    CPU moved from 31.48% to 31.13%, with four of eight pairs lower.
    Reported drops rose from 2 to 12 with one unexplained interval.
    Keep stock rendering. The E41 median below 30% did not repeat.
+   [E44](../experiments/e44-sound/) aligns visible playback by scene
+   with unmuted output verified at the virtual sink. Stock used 31.41%
+   CPU and 168.35 MiB RSS vs mpv x11 at 19.30% and 80.71 MiB. Both
+   reported two drops. In a separate four-pair trial E41 reduced RSS
+   by a paired median of 1.13 MiB. CPU fell in two pairs and losses
+   rose from one to four. Keep stock defaults. Measure cold audio
+   clock startup separately from first picture and check physical sync.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
