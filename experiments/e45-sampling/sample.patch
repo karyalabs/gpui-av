@@ -1,0 +1,79 @@
+--- a/src/wgpu_renderer.rs
++++ b/src/wgpu_renderer.rs
+@@ -977,5 +977,5 @@
+             "opaque_images",
+             "vs_poly_sprite",
+-            "fs_poly_sprite",
++            "fs_opaque_sample",
+             &layouts.globals,
+             &layouts.instances,
+@@ -1571,12 +1571,14 @@
+                     PrimitiveBatch::PolychromeSprites { texture_id, range } => {
+                         let resources = self.resources();
+-                        let replace = resources
+-                            .atlas_texture_bind_groups
+-                            .get(&texture_id)
+-                            .is_some_and(|entry| entry.opaque)
++                        let replace = !resources.pipelines.premultiplied_alpha
++                            && resources
++                                .atlas_texture_bind_groups
++                                .get(&texture_id)
++                                .is_some_and(|entry| entry.opaque)
+                             && scene.polychrome_sprites[range.clone()]
+                                 .iter()
+                                 .all(|sprite| {
+                                     sprite.opacity == 1.0
++                                        && !sprite.grayscale.as_bool()
+                                         && sprite.corner_radii == Default::default()
+                                 });
+--- a/src/shaders.wgsl
++++ b/src/shaders.wgsl
+@@ -1,2 +1,3 @@
++// Modified by gpui-av contributors for verified opaque color sprites.
+ /* Functions useful for debugging:
+
+@@ -1447,4 +1448,9 @@
+
+ @fragment
++fn fs_opaque_sample(input: PolySpriteVarying) -> @location(0) vec4<f32> {
++    return textureSample(t_sprite, s_sprite, input.tile_position);
++}
++
++@fragment
+ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
+     var color = textureSample(t_sprite, s_sprite, input.tile_position);
+--- a/src/wgpu_atlas.rs
++++ b/src/wgpu_atlas.rs
+@@ -1,4 +1,5 @@
+ // Modified by gpui-av contributors to skip blending verified opaque images.
++// Modified by gpui-av contributors to start small mask atlases at 256 px.
+ // Modified for gpui-pre (snapshot of zed@344bcda): adapt device queues and sRGB detection to wgpu 30.0.1.
+ use anyhow::{Context as _, Result};
+ use etagere::{AtlasAllocator, size2};
+@@ -448,6 +449,26 @@
+
+         let size = if dedicated {
+             min_size.min(&max_atlas_size)
++        } else if !is_image
++            && matches!(
++                kind,
++                AtlasTextureKind::Monochrome | AtlasTextureKind::Subpixel
++            )
++            && min_size.width.0 <= 128
++            && min_size.height.0 <= 128
++            && !self.storage[kind]
++                .textures
++                .iter()
++                .flatten()
++                .any(|texture| !texture.dedicated && !texture.is_image)
++        {
++            // Give a small transport or dialog one compact mask page.
++            // Subsequent pages use the normal size without relocating tiles.
++            Size {
++                width: DevicePixels(256),
++                height: DevicePixels(256),
++            }
++            .min(&max_atlas_size)
+         } else {
+             DEFAULT_ATLAS_SIZE.min(&max_atlas_size)
+         };

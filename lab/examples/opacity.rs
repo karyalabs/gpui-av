@@ -1,4 +1,4 @@
-//! Deterministic fixture for E19, E24, E33 and E37. No decoder or fonts.
+//! Deterministic fixture for E19, E24, E33, E37 and E45. No decoder or fonts.
 use gpui::{
     App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, RenderImage, Styled,
     StyledImage, Window, WindowBounds, WindowOptions, div, img, px, rgb, rgba, size,
@@ -12,11 +12,14 @@ impl Strips {
     fn new() -> Self {
         let mut strips = Vec::new();
         let pattern = std::env::args_os().any(|arg| arg == "--pattern");
+        let dedicated = std::env::args_os().any(|arg| arg == "--dedicated");
         for row in 0..6 {
             let width = match (pattern, row == 5) {
                 (false, false) => 640,
                 (false, true) => 320,
                 // Scale by 1.25 like the 640×360 video in an 800×450 picture.
+                // 512 still fits a shared atlas. E45 needs a dedicated texture.
+                (true, false) if dedicated => 640,
                 (true, false) => 512,
                 (true, true) => 256,
             };
@@ -46,6 +49,7 @@ impl Strips {
 impl Render for Strips {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let gray = std::env::args_os().any(|arg| arg == "--grayscale");
+        let dedicated = std::env::args_os().any(|arg| arg == "--dedicated");
         let layers = std::env::args_os().any(|arg| arg == "--layers");
         div()
             .relative()
@@ -55,9 +59,11 @@ impl Render for Strips {
             .bg(rgb(0x142850))
             .children(self.0.iter().enumerate().map(|(row, image)| {
                 img(image.clone())
-                    .w(px(640.))
-                    .h(px(80.))
-                    .grayscale(gray && row == 5)
+                    // Keep the window fixed and crop the 1.25x image.
+                    .w(px(if dedicated { 800. } else { 640. }))
+                    .h(px(if dedicated { 100. } else { 80. }))
+                    .flex_none()
+                    .grayscale(gray && (row == 5 || (dedicated && row == 0)))
                     .opacity(if row == 3 { 0.5 } else { 1.0 })
                     .rounded(px(if row == 4 { 28. } else { 0. }))
             }))
