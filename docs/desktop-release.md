@@ -70,6 +70,12 @@ Record the OS, backend, device and remaining gaps in the release checklist.
   covered the saved card, local composer, scrolling away and back, seek,
   switching to audio, Escape and Close. The video file descriptor was
   absent after Escape. See the PR for the before and after captures.
+  A second test used a disposable Mattermost 10.5 server on loopback.
+  The seeded user posted both files. Anonymous requests were denied,
+  authenticated sync downloaded identical bytes, then both local files
+  played after logout. A main window test opened the saved media and
+  checked dismissal and pending request cancellation on channel and
+  server changes. See [Matty setup](https://github.com/karyalabs/matty/blob/9137205/docs/PINS.md#check-against-the-local-mattermost-server).
   Matty's own GPUI overrides apply to this evidence.
 
 ## Candidate changes
@@ -97,3 +103,15 @@ and plays a short HLS VOD remux. It checks server requests for ranges
 and credential routing. The harness uses only dummy credentials. It
 does not establish adaptive switching, live streaming or arbitrary
 network proxy support.
+
+On Linux with GStreamer 1.26.2, the fixed-proxy check passed on the
+packaged host. To reproduce it, set `http_proxy=http://127.0.0.1:1` and
+`no_proxy=127.0.0.1,localhost` for that command. The intentional dead proxy
+exposes HLS segments that accidentally leave loopback.
+
+Run `bash scripts/check-linux.sh` for the Linux decoder tests. It uses
+the same MP4, FFmpeg and the [existing track fixture](../experiments/e27-tracks/fixture.sh)
+to cover seek, looping, embedded captions, track selection, missing files
+and standalone audio. The runner needs GStreamer base, good, bad and
+libav plugins, libsoup 3, FFmpeg and sha256sum. A passing assertion does
+not rule out native diagnostics. Inspect stderr for critical errors.

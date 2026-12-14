@@ -25,6 +25,14 @@ def main():
         requests = []
 
         class RecordingHandler(Handler):
+            def handle(self):
+                # A seek can abandon a keep-alive connection while the
+                # fixture is waiting for its next request.
+                try:
+                    super().handle()
+                except ConnectionResetError:
+                    pass
+
             def do_GET(self):
                 requests.append((self.path, self.headers.get("Range"),
                                  self.headers.get("Authorization") is not None))
