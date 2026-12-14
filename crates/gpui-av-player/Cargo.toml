@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [features]
+gstreamer-low-memory = ["gpui-av-platform/gstreamer-low-memory"]
 gpui-0-3-16 = ["gpui-av/gpui-0-3-16"]
 
 [dependencies]

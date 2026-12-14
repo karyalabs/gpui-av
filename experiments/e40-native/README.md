@@ -53,3 +53,42 @@ for the mpv contributors' JSON IPC, external GPL player and BSD-3-Clause
 psutil. No code or binaries from those projects are distributed here.
 Same verified [Big Buck Bunny](https://www.bigbuckbunny.org/) excerpt
 © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+## Hosted results
+
+The [first workflow run](https://github.com/karyalabs/gpui-av/actions/runs/49213672014)
+used 9fc3324. It completed the [macOS attempts](macos-first.jsonl)
+and stopped before measuring on Windows because the executable was
+installed under mpvio.install. The [second run](https://github.com/karyalabs/gpui-av/actions/runs/49214621150)
+used 6af95aa. Both [macOS](macos.jsonl) and [Windows](windows.jsonl)
+recorded partial results. The collection jobs passed with warnings.
+No valid paired video result on either virtual desktop.
+
+| Hosted audio | Player | CPU | RSS MiB | Paused CPU | Seek ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| macOS arm64 first | mpv 0.42 | 1.30% | 132.30 | 0.91% | 89.26 |
+| macOS arm64 first | AVFoundation | 1.39% | 43.19 | 0.75% | 1.65 |
+| macOS arm64 second | mpv 0.42 | 1.89% | 123.58 | 1.57% | 15.76 |
+| macOS arm64 second | AVFoundation | 1.49% | 43.42 | 0.86% | 1.84 |
+| Windows AMD64 | mpv 0.41 | 2.19% | 63.87 | 0% | 15.00 |
+
+No picture submissions in either AVFoundation audio run. mpv disabled
+video. Null vs muted device output and different seek event boundaries
+prevent claims about audio efficiency or response at the speaker.
+
+On macOS, mpv closed IPC on gpu-next and gpu. The AVFoundation surface
+submitted 162 pictures with 86 losses and then 574 with 16 losses.
+The ten-second timer returned after 11.60 and 24.59 seconds. Media time
+tracked elapsed time in both cases despite the probe's generic clock
+error. Investigate scheduling delays. Do not count either as a CPU win.
+
+The [Windows job log](https://github.com/karyalabs/gpui-av/actions/runs/49214621150/job/151402042392)
+shows Media Foundation error 0xc00d36fa creating the audio sink and no
+GStreamer fallback installed. The visible lab submitted 313 pictures
+since opening, then timed out seeking to four seconds while paused. No
+seek event arrived. The lab assertions aborted both processes. No
+usable GPUI metrics. mpv gpu-next reported software decode, 327.34%
+process CPU, 126.16 MiB RSS and 94 renderer drops in ten seconds.
+Reject this as a smooth playback baseline. Retest audio with an output
+device, isolate seek completion and preserve active measurements if a
+later phase fails. No hardware or HDR verification here.
