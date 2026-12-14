@@ -26,6 +26,7 @@ VARIANTS = {
     "compact": (COMPACT,),
     "simple": (SIMPLE,),
     "combined": (COMPACT, SIMPLE),
+    "painter": (EXPERIMENTS / "e37-painter/painter.patch",),
 }
 
 
@@ -69,7 +70,7 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path, help="new directory for the patched crate")
     parser.add_argument("--offline", action="store_true", help="only use Cargo's cache")
     parser.add_argument("--variant", choices=VARIANTS, default="reuse",
-                        help="reuse textures (default), compact masks, simple shader, or combined masks and shader")
+                        help="reuse textures (default), compact masks, simple shader, combined masks and shader, or scene-order drawing")
     args = parser.parse_args()
     prepare(args.destination, args.offline, *VARIANTS[args.variant])
     config = shlex.quote(str(args.destination / "gpui-av.toml"))

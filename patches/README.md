@@ -15,6 +15,7 @@ the host chooses an override.
 | [compact](../experiments/e25-atlas/) | Start small text and icon atlases at 256×256 | Savings shrink when a larger host fills the first page |
 | [simple](../experiments/e24-simple/) | Specialize rendering for plain rectangular images | Extra pipeline memory |
 | [combined](../experiments/e25-atlas/) | Apply compact and simple together | Test font coverage and playback in your own host |
+| [painter](../experiments/e37-painter/) | Draw quads in scene order without a depth buffer | Can shade hidden content in overlapping windows and panels |
 | [reuse](../experiments/e10-texture-reuse/) | Keep one compatible video texture for reuse | Extra memory while paused, mixed CPU and frame results |
 
 ## Try it locally
