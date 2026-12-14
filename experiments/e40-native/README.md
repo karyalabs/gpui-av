@@ -2,7 +2,16 @@
 
 Test AVFoundation on macOS and Media Foundation on Windows against mpv
 without losing the audio measurements when the display is unavailable.
-The four independent attempts use [E13](../e13-reference/) unchanged.
+The four independent attempts use [E13](../e13-reference/) route checks.
+For GPUI video, build the matching lab version. Its `--probe-lifecycle`
+mode flushes metrics after active playback, verified pause and all 20
+seeks. Only a final row after teardown and a clean process exit can
+complete the attempt. A failed row can retain partial metrics under
+`checkpoint`. Never include such rows in full lifecycle comparisons.
+On a paused seek timeout, check whether the event arrived, whether
+the clock moved and whether any new picture was submitted. On Windows
+a separate trace run follows a timeout to exclude logging from timings.
+The ordinary `--lifecycle` command keeps its single JSON result.
 A failed attempt has an error field and makes the command fail. Keep the
 other rows for diagnosis. Run E13's four pairs on physical devices for
 a comparison. A single pass cannot establish a performance advantage.

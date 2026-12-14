@@ -150,7 +150,10 @@ fn main() {
             .map(|path| {
                 gpui_av::Subtitles::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
             });
-        let lifecycle = resume
+        // E40 reads these rows even if the process fails during a later phase.
+        let probe = mode.as_deref() == Some("--probe-lifecycle");
+        let lifecycle = probe
+            || resume
             || panel.is_some()
             || captions
             || bursts
@@ -384,6 +387,9 @@ fn main() {
             }
             if lifecycle {
                 row["first_picture_ms"] = json!(first_picture_ms);
+                if probe {
+                    checkpoint("active", &row);
+                }
                 let player = view.read_with(cx, |v, _| v.player.clone());
                 let ms = Duration::from_millis;
                 if captions {
@@ -409,6 +415,9 @@ fn main() {
                     assert_eq!(p.state(), &PlaybackState::Paused);
                     assert!(p.position().abs_diff(still) < ms(100));
                 });
+                if probe {
+                    checkpoint("paused", &row);
+                }
                 let done = std::rc::Rc::new(std::cell::Cell::new(None));
                 let events = cx.update(|cx| {
                     cx.subscribe(&player, {
@@ -456,12 +465,27 @@ fn main() {
                         {
                             break;
                         }
-                        assert!(
-                            start.elapsed() < ms(3000),
-                            "paused seek stalled at {offset}, event {:?}, stats {:?}",
-                            done.get(),
-                            player.read_with(cx, |p, _| p.stats())
-                        );
+                        if start.elapsed() >= ms(3000) {
+                            let (pos, state, stats) = player
+                                .read_with(cx, |p, _| (p.position(), p.state().clone(), p.stats()));
+                            if probe {
+                                row["seek_failure"] = json!({
+                                    "completed": seeks.len(),
+                                    "target_seconds": offset,
+                                    "event_seconds": done.get().map(|t| t.as_secs_f64()),
+                                    "position_seconds": pos.as_secs_f64(),
+                                    "new_frames": stats.frames_presented.saturating_sub(before),
+                                    "paused": state == PlaybackState::Paused,
+                                });
+                                checkpoint("seek_timeout", &row);
+                                cx.update(|cx| cx.quit());
+                                return;
+                            }
+                            panic!(
+                                "paused seek stalled at {offset}, event {:?}, stats {stats:?}",
+                                done.get()
+                            );
+                        }
                         cx.background_executor().timer(ms(5)).await;
                     }
                     seeks.push(start.elapsed().as_secs_f64() * 1000.);
@@ -555,6 +579,9 @@ fn main() {
                 row["seek_samples_ms"] = json!(seeks);
                 seeks.sort_by(f64::total_cmp);
                 row["seek_p95_ms"] = json!(seeks[18]);
+                if probe {
+                    checkpoint("seeked", &row);
+                }
                 drop(events);
                 let weak = player.downgrade();
                 drop(player);
@@ -577,4 +604,16 @@ fn main() {
         })
         .detach();
     });
+}
+
+fn checkpoint(phase: &str, metrics: &serde_json::Value) {
+    use std::io::Write;
+    let mut output = std::io::stdout().lock();
+    writeln!(
+        output,
+        "{}",
+        json!({"checkpoint": phase, "metrics": metrics})
+    )
+    .unwrap();
+    output.flush().unwrap();
 }
