@@ -34,14 +34,14 @@ that integration reveals. Keep Mattermost policy out of the library.
    Exercise available alternate tracks and captions. Record fallback
    behavior and system prerequisites per platform. A compile or hosted
    null sink alone cannot establish physical sound or display output.
-4. [ ] **Network sources.** Test progressive and supported streaming URLs,
+4. [x] **Network sources.** Test progressive and supported streaming URLs,
    authenticated byte ranges, denied requests, redirects and cancellation.
    Keep credentials out of logs and cross-origin requests. Matty's first
    downloaded-file integration does not establish streaming support.
 5. [ ] **Lifecycle and reliability.** Verify repeated open, switch, close
    and failure recovery without retained sessions, hung UI, stray audio
    or unbounded resource growth. Add regressions for consumer failures.
-6. [ ] **Release preparation.** Check a clean external host on stock GPUI,
+6. [x] **Release preparation.** Check a clean external host on stock GPUI,
    Matty's pinned dependency graph, offline setup guidance, platform
    limitations, version alignment, packaged dependency builds, license
    notices, CI and release notes. Keep publication and tagging separate
@@ -60,6 +60,40 @@ The [Linux consumer checks](desktop-release.md#consumer-evidence) passed
 on the preview branch. Review and merge into Matty remain separate.
 Only the disposable Mattermost test used a real server. Device output
 belongs to gate 3.
+
+#### Latest desktop verification
+
+The [stock GPUI consumer](desktop-release.md#build-a-consumer-from-the-packages)
+built from the eight packaged crates on each OS. Each job exercised the
+same video, standalone WAV, alternate audio selection, actual subtitle
+text and dismissal, transport, error recovery and teardown. Playback was
+muted and windowless. The counts below reflect these particular runs.
+
+| Host and job | Authenticated fixture requests including redirects and denial | Released players |
+| --- | ---: | ---: |
+| [Linux](https://github.com/karyalabs/gpui-av/actions/runs/49298822658/job/151685319373) | 34 | 30/30 |
+| [macOS](https://github.com/karyalabs/gpui-av/actions/runs/49298822658/job/151685319916) | 20 | 30/30 |
+| [Windows](https://github.com/karyalabs/gpui-av/actions/runs/49298822658/job/151685320050) | 26 | 30/30 |
+
+Gate 4 covers progressive byte ranges and HLS VOD. Each job verified
+credential routing and closed a loading player before a late 401. A new
+file started while the first response was blocked. This verifies cancellation
+at the player boundary. It does not require a native network operation to
+stop immediately. Linux additionally tested stalled headers and body reads.
+Live and adaptive stream switching remain unverified.
+
+Gate 6 covers the packaged host above, the [Matty pin](https://github.com/karyalabs/matty/blob/130b74d/docs/PINS.md#desktop-attachment-playback-check),
+[offline steps](desktop-release.md#build-a-consumer-from-the-packages),
+[system requirements](../README.md#desktop-prerequisites), version and
+license checks, CI and [candidate release notes](../CHANGELOG.md).
+The optional controls never enter the standalone host dependency graph.
+
+Gates 3 and 5 still need [device results](desktop-release.md#device-checks)
+including visible frames, audible playback, synchronization and silence
+on dismissal. Windows CI used the GStreamer WAV fallback. Keep the
+mixed-rate GStreamer 1.26 audio issue open until the fix lands.
+
+#### Regression history
 
 The [Windows backend suite](https://github.com/karyalabs/gpui-av/actions/runs/49288305236/job/151648889999)
 found that draining hidden video lets the engine jump to the final clock
@@ -90,11 +124,6 @@ caption delivery, dismissal and 30 released players per host.
 passed authenticated MP4 and HLS (TS and fragmented MP4) playback and
 seeks, invalid tokens and cross-origin credential checks.
 
-For gate 4, use the [authenticated transport check](desktop-release.md#network-sources)
-with the package-built consumer. Verify rejection before opening malformed
-headers, credential routing across redirects, signed URL redaction and
-permission errors. Close the player while the server holds the first
-response, start a replacement and verify a late error cannot interrupt it.
 GStreamer needs libsoup 3 for authenticated HTTP(S).
 The Linux fixed-proxy test passed 26 requests including HLS segments,
 an invalid credential and same-origin and cross-origin redirects.
@@ -126,6 +155,11 @@ held at 21, threads settled at 20 and neither file stayed open. Resident
 memory rose from 73,736 KiB to 110,364 KiB by cycle 20 and measured
 110,168 KiB at cycle 100. This covers the windowless host. Check native
 output and mounted views separately.
+
+The [#89 conflict resolution](https://github.com/karyalabs/gpui-av/pull/89/commits/9d40e51bbd01b4f6c07d2c034a55d60ba2f9f3d3)
+passed 21 Linux decoder checks on GStreamer 1.26.2. The 1.28.2 container
+passed 13 session tests and all 32 E30 decoded windows across eight
+switch cases. This evidence applies to the PR branch.
 
 A local merge of [#89](https://github.com/karyalabs/gpui-av/pull/89)
 at 8a3ec3e with [#136](https://github.com/karyalabs/gpui-av/pull/136)
