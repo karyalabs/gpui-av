@@ -339,6 +339,12 @@ Work in this order. Close an item with linked measurements or tests.
    replacements. Two process stalls produced 52 upstream and sink
    losses plus ten replacements. E54 has no breakdown. Check sample
    arrival spacing and paint delay before changing scheduling.
+   [E56](../experiments/e56-handoff/) timed ten replacements in
+   2,880 ordinary traced intervals. Five pictures waited under
+   20.83 ms and five at least 40 ms. Three of the latter had no
+   foreground mark. All ten came from three of twelve sessions.
+   Keep one pending picture. Compare scheduling and render times
+   under controlled load before increasing queue depth.
    One default E27 rerun produced 148 audio metadata diagnostics
    during audio-only playback. Keep track switching under test.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
