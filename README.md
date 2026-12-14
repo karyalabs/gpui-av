@@ -7,7 +7,7 @@ Linux, and the browser on the web.
 A Karya Labs community project; not part of or endorsed by Zed.
 
 **Preparing 0.1.0 for Linux, macOS and Windows.** Matty is the first
-consumer. Follow the [release checklist](docs/spec.md). The crates are
+consumer. See the [release checklist](docs/spec.md) and [desktop checks](docs/desktop-release.md). The crates are
 unpublished. Renderer experiments are [on hold](docs/research.md).
 
 ## Add playback to an existing GPUI app

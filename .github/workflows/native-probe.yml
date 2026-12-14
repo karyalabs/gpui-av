@@ -1,17 +1,8 @@
 name: Native playback probe
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - ".github/workflows/native-probe.yml"
-      - "experiments/e40-native/*.py"
-      - "experiments/e63-cadence/*.py"
-      - "experiments/e62-loading/measure.py"
-      - "lab/examples/support/loading.rs"
-      - "lab/examples/backend.rs"
-      - "lab/examples/pacing.rs"
-      - "crates/gpui-av-mediafoundation/src/engine.rs"
-      - "crates/gpui-av-avfoundation/src/macos/session.rs"
+  # Benchmark campaigns are on hold during 0.1.0 preparation.
+  # desktop.yml verifies packaged playback on pull requests.
 
 permissions:
   contents: read

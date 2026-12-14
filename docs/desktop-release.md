@@ -1,0 +1,80 @@
+# Desktop release checks
+
+0.1.0 is in preparation. The version in Cargo.toml identifies the candidate.
+Publication stays disabled. Do not use a crates.io version until release.
+
+## Build a consumer from the packages
+
+Run from a fresh checkout with Rust 1.100.1 and the platform prerequisites
+from the [README](../README.md). The script uses Bash, tar and cmp. On
+Windows run it in Git Bash.
+
+```sh
+bash scripts/check-packages.sh
+```
+
+Cargo 1.100.1 can report “no hash listed for gpui-av” when verifying
+unpublished siblings from its own temporary registry. The script builds
+the tarballs with Cargo in a disposable copy, extracts them into a second
+workspace and compares each MIT notice against the repository license.
+It builds the normalized packages together, then builds the video and
+audio examples and a transport check as a separate application with
+one media dependency. Only the eight unpublished gpui-av packages are
+resolved locally. The consumer uses the stock GPUI registry packages.
+The check rejects a controls dependency in the consumer graph.
+
+The lab is excluded. Platform-specific code remains conditional, so each
+desktop OS must build its own packages. The script honors CARGO_TARGET_DIR.
+For a disconnected build, cache dependencies on the same OS with
+`cargo fetch --locked` and run the check once while connected. Then use
+`CARGO_NET_OFFLINE=true bash scripts/check-packages.sh`. Keep the toolchain,
+system libraries and local media available.
+
+## Exercise transport
+
+Use [Big Buck Bunny](https://www.bigbuckbunny.org/) © 2008 Blender
+Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+FFmpeg creates a local mono excerpt of its soundtrack for the voice test.
+No codec, video or soundtrack ships with the library.
+
+```sh
+bash scripts/fetch-real-clips.sh --sample
+clip='clips/real/Big Buck Bunny.mp4'
+ffmpeg -v error -i "$clip" -map 0:a:0 -t 8 -ac 1 -ar 44100 -c:a pcm_s16le voice.wav
+bin="${CARGO_TARGET_DIR:-target}/debug"
+"$bin/desktop-smoke" video "$clip"
+"$bin/desktop-smoke" audio voice.wav
+```
+
+Both runs use the application event loop with no window. They check
+metadata, mute and volume state, clock progress, pause, seek completion,
+resume, looping, end, explicit close and release of the GPUI entity.
+The transport sequence follows [Matty’s authenticated attachment test](https://github.com/karyalabs/matty/blob/e1b153a/crates/matty-app/tests/media_attachments.rs)
+by Karya Labs ([MIT, © 2026 Aryakumar Jha](https://github.com/karyalabs/matty/blob/e1b153a/LICENSE)).
+This independently implemented host uses the platform event loop in
+place of the application test executor.
+
+The [desktop workflow](../.github/workflows/desktop.yml) runs these
+checks separately for each OS. A passing muted check cannot verify
+speakers, lip sync or the visible picture. On a machine with sound and
+a display, run `"$bin/play" "$clip"` and `"$bin/listen" voice.wav`.
+Check first picture, sound, pause and resume, end and dismissal.
+Record the OS, backend, device and remaining gaps in the release checklist.
+
+## Consumer evidence
+
+- [Matty #1995](https://github.com/karyalabs/matty/pull/1995) exercises
+  Matty's sync download and playback API with an authenticated test endpoint.
+- [Matty #1996](https://github.com/karyalabs/matty/pull/1996) connects the
+  main window and composer to a single preview. Linux fixture checks
+  covered the saved card, local composer, scrolling away and back, seek,
+  switching to audio, Escape and Close. The video file descriptor was
+  absent after Escape. See the PR for the before and after captures.
+  Matty's own GPUI overrides apply to this evidence.
+
+## Candidate changes
+
+The platform crate provides `media_player` and `audio_player` without
+controls. Hosts can opt into `gpui-av-player` for controls and one active
+attachment with `release_on_close`. The libraries remain experimental.
+See the [checklist](spec.md) for outstanding work before release.

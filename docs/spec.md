@@ -47,6 +47,25 @@ that integration reveals. Keep Mattermost policy out of the library.
    notices, CI and release notes. Keep publication and tagging separate
    from readiness. Link the evidence here before marking each gate done.
 
+### Candidate evidence
+
+Follow the [desktop checks](desktop-release.md) for the packaged consumer,
+native transport and Matty validation. The eight library manifests now use
+0.1.0 and include the MIT notice. Publication remains disabled. Keep gates
+2–6 open until the remaining platform, network and lifecycle checks have
+evidence.
+
+The first packaged runs passed muted transport for video and standalone
+audio on [Linux](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641431412)
+and [macOS](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641432003).
+[Windows](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641431835)
+reached the paused target without a completion event in a windowless host
+and reported unavailable native audio output. The [second run](https://github.com/karyalabs/gpui-av/actions/runs/49287517584/job/151646022459)
+confirmed the paused seek and GStreamer audio fallback. Video then ran
+past its duration before looping. Check whether ticking unmounted video
+on engine clock events releases the last frame without creating images.
+Keep the comparison workflow manual while these checks run on PRs.
+
 ### Scope on hold
 
 The [research archive](research.md) preserves E1–E66 results, methods,
