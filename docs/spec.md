@@ -47,7 +47,9 @@ Work in this order. Close an item with linked measurements or tests.
    On hosted macOS, audio used 43.19–43.42 MiB RSS with AVFoundation
    and 123.58–132.30 MiB with mpv null audio. Video overran the
    sampling window. Windows failed audio sink creation and a paused
-   video seek. Fix and retest before comparing native video.
+   video seek. E40 now preserves completed phases through a failed
+   seek or process exit and separates Windows event tracing from
+   timing. Fix and retest before comparing native video.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and

@@ -4,10 +4,37 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import platform
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e13-reference"))
 import compare
+
+
+def video(args, record):
+    command = [args.lab.resolve(), compare.CLIP, "--probe-lifecycle"]
+    try:
+        child = subprocess.run(command, stdout=subprocess.PIPE, timeout=45)
+        output = child.stdout
+        status = child.returncode
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or b""
+        status = "timeout"
+    # Process only flushed rows. A killed process can leave a partial line.
+    phases = []
+    for line in output.split(b"\n")[:-1]:
+        row = json.loads(line)
+        phase = row.get("checkpoint")
+        if phase is None:
+            if status == 0 and phases == ["active", "paused", "seeked"]:
+                return compare.validate_gpui(row, args)
+            break
+        metrics = compare.validate_gpui(row["metrics"], args)
+        record.update(checkpoint=phase, metrics=metrics)
+        phases.append(phase)
+        if phase == "seek_timeout":
+            raise RuntimeError("paused seek timed out")
+    raise RuntimeError(f"incomplete lifecycle (exit {status}, phases {phases})")
 
 
 def probe(args):
@@ -24,15 +51,19 @@ def probe(args):
             record = dict(mode=mode, player=run.__name__, system=platform.system(),
                           machine=platform.machine(), sample=compare.DIGEST)
             try:
-                row = run(args)
+                if run is compare.gpui and not args.audio:
+                    row = video(args, record)
+                    record.pop("checkpoint")
+                else:
+                    row = run(args)
                 record["metrics"] = row
                 if not 9.5 <= row["media_seconds"] <= 10.5:
-                    raise ValueError("clock stalled or ran fast")
+                    raise ValueError("media time outside ten-second window")
                 if not (row["rss_mib"] > 0 and row["cpu_percent"] >= 0):
                     raise ValueError("missing process measurements")
                 if run is compare.gpui and (row["presented"] == 0) != args.audio:
                     raise ValueError("unexpected picture count")
-            except Exception as error:
+            except (RuntimeError, ValueError, ConnectionError, TimeoutError, subprocess.SubprocessError) as error:
                 record["error"] = f"{type(error).__name__}: {error}"
                 failures.append((mode, run.__name__))
             print(json.dumps(record), flush=True)

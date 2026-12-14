@@ -253,6 +253,10 @@ def gpui(args):
                     process.kill()
     else:
         row = json.loads(subprocess.check_output(command, timeout=45, text=True, env=env))
+    return validate_gpui(row, args)
+
+
+def validate_gpui(row, args):
     expected = {"darwin": "avfoundation", "win32": "mediafoundation"}.get(sys.platform, "gstreamer")
     if row.get("backend") != expected:
         raise RuntimeError(f"expected {expected}, got {row}")

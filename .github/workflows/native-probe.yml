@@ -56,6 +56,16 @@ jobs:
             echo "### Incomplete playback probe" >> "$GITHUB_STEP_SUMMARY"
           }
           cat probe.jsonl
+      - name: Trace Windows media engine events separately from measurements
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GPUI_AV_MEDIAFOUNDATION_TRACE: "1"
+        run: |
+          if grep -q '"checkpoint": "seek_timeout"' probe.jsonl; then
+            target/release/examples/pacing.exe 'clips/real/Big Buck Bunny.mp4' --probe-lifecycle
+          fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:
