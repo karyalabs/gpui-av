@@ -1,0 +1,73 @@
+--- a/crates/gpui-av-gstreamer/src/pipeline.rs
++++ b/crates/gpui-av-gstreamer/src/pipeline.rs
+@@ -125,11 +125,15 @@
+ pub(crate) struct Inbox {
+     pub pending: Option<Frame>,
+     accepted: Option<Duration>,
++    pub queued_at: Option<std::time::Instant>,
++    pub notified_at: Option<std::time::Instant>,
+ }
+
+ impl Inbox {
+     pub fn take(&mut self) -> Option<Frame> {
+         let frame = self.pending.take()?;
++        self.queued_at = None;
++        self.notified_at = None;
+         self.accepted = match &frame.picture {
+             Picture::Ready(_) => frame.pts,
+             Picture::Deferred(_) => None,
+@@ -1524,12 +1528,34 @@
+             .unwrap_or_else(|error| error.into_inner());
+         let pts = frame.pts;
+         let deferred = matches!(frame.picture, Picture::Deferred(_));
++        let now = std::time::Instant::now();
++        let previous = latest.queued_at.replace(now);
++        let notified = latest.notified_at;
+         if let Some(old) = latest.pending.replace(frame) {
+             // Keep transitions and sink lateness in the ordinary drop count.
+             let hidden = deferred && matches!(old.picture, Picture::Deferred(_));
+             shared.replacements.record(old.pts, pts, hidden);
+             // Returning a sample to its pool may run external finalizers.
+             drop(latest);
++            if !hidden
++                && old.pts != pts
++                && let (Some(start), Some(end), Some(previous)) = (old.pts, pts, previous)
++            {
++                // Log only after releasing the inbox. A notification may
++                // refer to an earlier frame in a string of replacements.
++                use std::io::Write;
++                let age = notified
++                    .map(|t| t.saturating_duration_since(previous).as_micros() as i64)
++                    .unwrap_or(-1);
++                let _ = writeln!(
++                    std::io::stderr(),
++                    "E56 {} {} {} {}",
++                    start.as_nanos(),
++                    end.as_nanos(),
++                    now.duration_since(previous).as_micros(),
++                    age
++                );
++            }
+             drop(old);
+         } else {
+             // sync=true delivers the picture at its presentation time.
+--- a/crates/gpui-av-gstreamer/src/session.rs
++++ b/crates/gpui-av-gstreamer/src/session.rs
+@@ -694,6 +694,17 @@
+     fn present_frame(&mut self) -> bool {
+         let inner = &mut *self.inner.borrow_mut();
+         inner.release_hidden_picture();
++        {
++            let mut latest = inner
++                .pipeline
++                .shared
++                .latest
++                .lock()
++                .unwrap_or_else(|e| e.into_inner());
++            if latest.pending.is_some() {
++                latest.notified_at = Some(Instant::now());
++            }
++        }
+         #[cfg(target_os = "linux")]
+         if inner.overlay.is_some() && !inner.text_on {
+             inner.take_frame();

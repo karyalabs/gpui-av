@@ -1,0 +1,20 @@
+gpui-av-gstreamer: 334 frames copied at 0.20 ms each; 334 drawn, 0.16 ms each in paint_image
+E56 250000000 291666666 11075 -1
+gpui-av-gstreamer: 334 frames copied at 0.14 ms each; 333 drawn, 0.14 ms each in paint_image
+E56 6208333333 6250000000 42459 27727
+E56 7208333333 7250000000 42149 -1
+E56 7666666666 7708333333 85397 71
+E56 7708333333 7750000000 967 0
+E56 7958333333 8000000000 5411 3900
+E56 11208333333 11250000000 41741 -1
+gpui-av-gstreamer: 334 frames copied at 0.17 ms each; 328 drawn, 0.21 ms each in paint_image
+gpui-av-gstreamer: 334 frames copied at 0.13 ms each; 334 drawn, 0.18 ms each in paint_image
+gpui-av-gstreamer: 334 frames copied at 0.16 ms each; 334 drawn, 0.13 ms each in paint_image
+E56 2375000000 2416666666 1439 60
+E56 2625000000 2666666666 3495 163
+gpui-av-gstreamer: 335 frames copied at 0.26 ms each; 333 drawn, 0.18 ms each in paint_image
+gpui-av-gstreamer: 334 frames copied at 0.21 ms each; 334 drawn, 0.14 ms each in paint_image
+E56 8666666666 8708333333 45438 -1
+E56 9416666666 9458333333 15045 3938
+E56 11000000000 11041666666 2336 216
+gpui-av-gstreamer: 334 frames copied at 0.25 ms each; 331 drawn, 0.26 ms each in paint_image
