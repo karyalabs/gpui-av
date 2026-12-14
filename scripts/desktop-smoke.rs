@@ -1,0 +1,140 @@
+//! Standalone consumer of the packaged public API. Each invocation uses
+//! a real platform event loop, one local file and no controls or window.
+use gpui::{App, AppContext, AsyncApp, Entity};
+use gpui_av_platform::{
+    PlaybackState, PlayerEvent, Source, VideoPlayer, audio_player, media_player,
+};
+use std::{
+    cell::Cell,
+    process::ExitCode,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+async fn wait_for(
+    cx: &mut AsyncApp,
+    player: &Entity<VideoPlayer>,
+    step: &str,
+    ready: impl Fn(&VideoPlayer) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if player.read_with(cx, |p, _| {
+            assert!(
+                !matches!(p.state(), PlaybackState::Failed(_)) && Instant::now() < deadline,
+                "{step} on {} at {:?} failed or timed out in {:?}",
+                p.backend_name(),
+                p.position(),
+                p.state()
+            );
+            ready(p)
+        }) {
+            return;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+}
+
+fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next().expect("video or audio");
+    let audio = mode == "audio";
+    assert!(audio || mode == "video");
+    let source = Source::file(args.next().expect("path to a clip over five seconds"));
+    let passed = Rc::new(Cell::new(false));
+    let done = passed.clone();
+    gpui_platform::headless().run(move |cx: &mut App| {
+        let player = if audio {
+            audio_player(source, cx)
+        } else {
+            media_player(source, cx)
+        };
+        let seeked = Rc::new(Cell::new(None));
+        let events = cx.subscribe(&player, {
+            let seeked = seeked.clone();
+            move |_, event, _| {
+                if let PlayerEvent::Seeked(at) = event {
+                    seeked.set(Some(*at));
+                }
+            }
+        });
+        player.update(cx, |p, cx| {
+            p.set_volume(0.25, cx);
+            p.set_muted(true, cx);
+            p.play();
+        });
+        cx.spawn(async move |cx| {
+            wait_for(cx, &player, "play", |p| {
+                p.state() == &PlaybackState::Playing && p.position() > Duration::from_millis(200)
+            })
+            .await;
+            let duration = player.update(cx, |p, _| {
+                println!(
+                    "backend={} audio_only={} info={:?}",
+                    p.backend_name(),
+                    audio,
+                    p.info()
+                );
+                assert_eq!(p.is_audio_only(), audio);
+                assert_eq!(p.info().has_video, !audio);
+                assert_eq!(p.info().has_audio, Some(true));
+                assert!(p.muted());
+                assert_eq!(p.volume(), 0.25);
+                p.pause();
+                p.duration().expect("local file duration")
+            });
+            assert!(duration > Duration::from_secs(5));
+            wait_for(cx, &player, "pause", |p| {
+                p.state() == &PlaybackState::Paused
+            })
+            .await;
+            let target = duration - Duration::from_secs(2);
+            player.update(cx, |p, cx| {
+                p.set_looping(true, cx);
+                p.seek(target);
+            });
+            wait_for(cx, &player, "paused seek", |p| {
+                let close = |at: Duration| at.abs_diff(target) < Duration::from_millis(250);
+                seeked.get().is_some_and(close) && close(p.position())
+            })
+            .await;
+            player.update(cx, |p, _| p.play());
+            wait_for(cx, &player, "resume", |p| {
+                p.state() == &PlaybackState::Playing
+                    && p.position() > target + Duration::from_millis(150)
+            })
+            .await;
+            wait_for(cx, &player, "loop", |p| {
+                p.state() == &PlaybackState::Playing && p.position() < Duration::from_secs(2)
+            })
+            .await;
+            player.update(cx, |p, cx| {
+                p.set_looping(false, cx);
+                p.seek(target);
+            });
+            wait_for(cx, &player, "end", |p| p.state() == &PlaybackState::Ended).await;
+            player.update(cx, |p, cx| {
+                p.close(cx);
+                assert_eq!(p.state(), &PlaybackState::Closed);
+            });
+            let weak = player.downgrade();
+            drop(events);
+            drop(player);
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+            assert!(weak.upgrade().is_none());
+            println!("play, pause, seek, resume, loop, end, close and release passed");
+            done.set(true);
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+    if passed.get() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

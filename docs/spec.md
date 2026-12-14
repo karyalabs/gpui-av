@@ -47,6 +47,14 @@ that integration reveals. Keep Mattermost policy out of the library.
    notices, CI and release notes. Keep publication and tagging separate
    from readiness. Link the evidence here before marking each gate done.
 
+### Candidate evidence
+
+Follow the [desktop checks](desktop-release.md) for the packaged consumer,
+native transport and Matty validation. The eight library manifests now use
+0.1.0 and include the MIT notice. Publication remains disabled. Keep gates
+2–6 open until the remaining platform, network and lifecycle checks have
+evidence.
+
 ### Scope on hold
 
 The [research archive](research.md) preserves E1–E66 results, methods,
