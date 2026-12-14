@@ -100,6 +100,7 @@ impl Frame {
 #[derive(Default)]
 pub(crate) struct Replacements {
     pub dropped: AtomicU64,
+    pub copy_failures: AtomicU64,
     pub unmounted: AtomicU64,
 }
 
@@ -1500,7 +1501,10 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             Picture::Deferred(sample)
         } else {
             let Some(image) = sample.copy(shared) else {
-                shared.replacements.dropped.fetch_add(1, Ordering::Relaxed);
+                shared
+                    .replacements
+                    .copy_failures
+                    .fetch_add(1, Ordering::Relaxed);
                 return ffi::GST_FLOW_OK;
             };
             Picture::Ready(image)

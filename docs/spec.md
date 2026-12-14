@@ -333,6 +333,12 @@ Work in this order. Close an item with linked measurements or tests.
    fell from 4773/4800 to 4744/4800. Three runs contributed 40 of
    56 drops. Test controlled load and frame deadlines before claiming
    parity. All 800 seeks were exact. The CPU target remains open.
+   [E55](../experiments/e55-drops/) separates reported losses by stage.
+   All four losses in 960 fresh intervals on the instrumented build
+   were pending replacements. Two foreground stalls produced 17
+   replacements. Two process stalls produced 52 upstream and sink
+   losses plus ten replacements. E54 has no breakdown. Check sample
+   arrival spacing and paint delay before changing scheduling.
    One default E27 rerun produced 148 audio metadata diagnostics
    during audio-only playback. Keep track switching under test.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
@@ -780,6 +786,10 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   tell). `--base-url` plays the same corpus over HTTP with `--header`.
   `--soak <seconds>` loops one clip and samples memory and CPU every five
   seconds (criterion 3). The process exits 0 only when everything passed.
+- **Frame losses.** GStreamer reports decoder, orientation, conversion,
+  sink, copy and replacement counts through `Stats::frame_drops`.
+  The sum equals `frames_dropped` in the same snapshot. Offscreen
+  replacements remain separate. Other backends return `None`.
 - **Drift.** `Stats::max_drift` is the largest gap a session has seen
   between a frame's timestamp and its clock at the moment the frame was
   drawn; `None` when the session does not measure it.
