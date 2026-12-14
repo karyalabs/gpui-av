@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/native-probe.yml"
       - "experiments/e40-native/*.py"
+      - "lab/examples/backend.rs"
 
 permissions:
   contents: read

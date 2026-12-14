@@ -199,3 +199,12 @@ It is possible for GStreamer to advance the clock through a dummy audio
 sink. A successful run proves neither audible output nor a working
 physical endpoint. The two attempts are independent. Preserve exit 3
 and individual errors when either fails.
+
+The [first Windows output test](https://github.com/karyalabs/gpui-av/actions/runs/49220324775/job/151420229209)
+reported OutputUnavailable with the Windows audio service running.
+mpv timed out opening WASAPI. After installing GStreamer the GPUI
+session was still loading at the sample boundary. The old assertion
+lost that trial. The probe now waits up to 20 seconds for Playing
+before a three-second warmup and the ten-second active sample.
+Keep the initial wait in the startup measurement. Standard E11 and
+E43 timing remains unchanged.

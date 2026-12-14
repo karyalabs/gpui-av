@@ -935,6 +935,13 @@ impl Pipeline {
         }
     }
 
+    /// Local audio-only sessions have no caption or video callbacks
+    /// that need to be checked independently of the bus.
+    #[cfg(target_os = "linux")]
+    pub fn local_audio_only(&self) -> bool {
+        self.local && self.sink.is_none() && self.text_sink.is_none()
+    }
+
     /// Watch readiness only. GStreamer owns the descriptor and drains
     /// notifications itself in gst_bus_pop. Never read or change its flags.
     #[cfg(target_os = "linux")]

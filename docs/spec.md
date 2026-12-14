@@ -31,6 +31,15 @@ Work in this order. Close an item with linked measurements or tests.
    in four runs of the captioned remux. Keep the original MP4 target
    separate. Seek, error and timed cue probes passed.
    The 100-cycle teardown probe checks handle release, RSS and descriptors.
+   [E43](../experiments/e43-audio/) verifies unmuted sample delivery
+   through a private PulseAudio monitor. Original gpui-av used 1.46%
+   CPU and 50.73 MiB RSS vs mpv 2.85% and 47.21 MiB. Both matched
+   the reference soundtrack. In eight separate pairs, Linux local
+   audio-only playback on a working bus watcher now sleeps between
+   messages. Paused CPU fell from 0.187% to 0.061%, voluntary main
+   thread switches from 70 to 8 and active CPU stayed at 1.74%.
+   Keep video, network and watcher fallback deadlines. Confirm
+   physical speaker timing independently.
    Keep profiling cold startup and retained memory. Limiting glibc arenas
    in one diagnostic flattened the growth over 100 opens. Do not change
    host allocator settings in the library. The combined E11
@@ -55,6 +64,8 @@ Work in this order. Close an item with linked measurements or tests.
    Audio-only failed to create the media sink. Distinguish unavailable
    playback output from unsupported codecs. Check WASAPI and the
    platform fallback separately, then retest with physical speakers.
+   The E40 audio probe waits up to 20 seconds for Playing before
+   starting warmup. Include cold plugin registration in startup.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and

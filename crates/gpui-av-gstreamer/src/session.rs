@@ -219,23 +219,28 @@ impl GstSession {
                     }
                     #[cfg(target_os = "linux")]
                     if let Some(signal) = &bus {
-                        // Keep the short deadline during transitions. In steady
-                        // state, caption reads drain their own samples. The
-                        // fallback covers unmounted cues and truncated video.
-                        let delay = inner
-                            .try_borrow()
-                            .ok()
-                            .filter(|i| i.loaded && !i.buffering && i.seeking.is_none())
-                            .map_or(POLL_INTERVAL, |_| Duration::from_millis(250));
+                        // Keep transition checks and video deadlines. Local
+                        // audio has no captions, header checks or picture EOS.
+                        // The bus reports state, errors, seeks and track EOS.
+                        let delay = match inner.try_borrow() {
+                            Ok(i) if i.loaded && !i.buffering && i.seeking.is_none() => {
+                                (!i.pipeline.local_audio_only())
+                                    .then_some(Duration::from_millis(250))
+                            }
+                            _ => Some(POLL_INTERVAL),
+                        };
                         drop(inner);
-                        let timer = cx.background_executor().timer(delay);
-                        if futures_lite::future::or(signal.readable(), async {
-                            timer.await;
-                            Ok(())
-                        })
-                        .await
-                        .is_err()
-                        {
+                        let result = if let Some(delay) = delay {
+                            let timer = cx.background_executor().timer(delay);
+                            futures_lite::future::or(signal.readable(), async {
+                                timer.await;
+                                Ok(())
+                            })
+                            .await
+                        } else {
+                            signal.readable().await
+                        };
+                        if result.is_err() {
                             bus = None;
                         }
                         continue;
@@ -1289,6 +1294,74 @@ mod tests {
     fn bus_wakes_a_paused_seek_without_advancing_the_timer(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let source = Source::file(std::env::var_os("GPUI_AV_CLIP").expect("GPUI_AV_CLIP"));
+        for source in [source.clone(), source.audio_only()] {
+            verify_bus_seek(cx, source);
+        }
+    }
+
+    #[gpui::test]
+    #[ignore = "needs GStreamer 1.14+ and a seekable GPUI_AV_CLIP longer than five seconds"]
+    fn audio_loops_and_ends_without_advancing_the_timer(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let source = Source::file(std::env::var_os("GPUI_AV_CLIP").expect("GPUI_AV_CLIP"));
+        let player = cx.new(|cx| {
+            let mut p = VideoPlayer::with_backend(
+                source.audio_only(),
+                Rc::new(crate::GStreamerBackend::new()),
+                cx,
+            );
+            p.set_muted(true, cx);
+            p.set_looping(true, cx);
+            p.play();
+            p
+        });
+        let looped = Rc::new(Cell::new(false));
+        let _events = cx.update(|cx| {
+            cx.subscribe(&player, {
+                let looped = looped.clone();
+                move |_, event, _| {
+                    if matches!(event, PlayerEvent::Seeked(position) if position.is_zero()) {
+                        looped.set(true);
+                    }
+                }
+            })
+        });
+        let start = Instant::now();
+        let mut phase = 0;
+        loop {
+            cx.run_until_parked();
+            let state = player.read_with(cx, |p, _| p.state().clone());
+            assert!(!matches!(state, PlaybackState::Failed(_)), "{state:?}");
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "phase {phase}: {state:?}"
+            );
+            if phase == 0 && state == PlaybackState::Playing {
+                player.update(cx, |p, _| {
+                    let end = p.info().duration.unwrap();
+                    p.seek(end - Duration::from_millis(500));
+                });
+                phase = 1;
+            } else if phase == 1 && looped.get() {
+                player.update(cx, |p, cx| {
+                    p.set_looping(false, cx);
+                    let end = p.info().duration.unwrap();
+                    p.seek(end - Duration::from_millis(500));
+                });
+                phase = 2;
+            } else if phase == 2 && state == PlaybackState::Ended {
+                player.update(cx, |p, cx| {
+                    assert_eq!(p.stats().frames_presented, 0);
+                    assert_eq!(p.stats().frames_unmounted, 0);
+                    p.close(cx);
+                });
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn verify_bus_seek(cx: &mut TestAppContext, source: Source) {
         let player = cx.new(|cx| {
             let mut p =
                 VideoPlayer::with_backend(source, Rc::new(crate::GStreamerBackend::new()), cx);

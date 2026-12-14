@@ -195,7 +195,8 @@ def mpv(args):
         path = str(Path(tmp) / "ipc")
         if os.name == "nt":
             path = r"\\.\pipe\gpui-av-" + Path(tmp).name
-        command = [args.mpv, "--no-config", "--no-terminal", "--mute=yes",
+        mute = "no" if args.audio and getattr(args, "audio_output", False) else "yes"
+        command = [args.mpv, "--no-config", "--no-terminal", "--mute=" + mute,
                    "--idle=yes", "--input-ipc-server=" + path]
         if args.ao != "auto":
             command.append("--ao=" + args.ao)
@@ -230,7 +231,10 @@ def mpv(args):
 def gpui(args):
     command = [args.lab.resolve(), CLIP]
     if args.audio:
-        command.append("--probe-audio" if getattr(args, "probe_audio", False) else "--audio")
+        if getattr(args, "audio_output", False):
+            command.append("--audio-output")
+        else:
+            command.append("--probe-audio" if getattr(args, "probe_audio", False) else "--audio")
     elif not args.unmounted:
         command.append("--lifecycle" if args.lifecycle else "--controls")
     env = dict(os.environ, GPUI_AV_MEMORY="1") if getattr(args, "memory", False) else None
