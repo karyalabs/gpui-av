@@ -1,5 +1,5 @@
 //! Standalone consumer of the packaged public API. Each invocation uses
-//! a real platform event loop, one local file and no controls or window.
+//! a real platform event loop, one source and no controls or window.
 use gpui::{App, AsyncApp, Entity};
 use gpui_av_platform::{
     PlaybackState, PlayerEvent, Source, VideoPlayer, audio_player, media_player,
@@ -39,10 +39,24 @@ async fn wait_for(
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let mode = args.next().expect("video or audio");
+    let mode = args.next().expect("video, audio, http or denied");
     let audio = mode == "audio";
-    assert!(audio || mode == "video");
-    let source = Source::file(args.next().expect("path to a clip over five seconds"));
+    let denied = mode == "denied";
+    let source = if mode == "http" || denied {
+        let port: u16 = args.next().unwrap().into_string().unwrap().parse().unwrap();
+        let path = args.next().unwrap().into_string().unwrap();
+        Source::url(format!("http://127.0.0.1:{port}/{path}")).header(
+            "Authorization",
+            if denied {
+                "Bearer invalid"
+            } else {
+                "Bearer lab"
+            },
+        )
+    } else {
+        assert!(audio || mode == "video");
+        Source::file(args.next().expect("path to a clip over five seconds"))
+    };
     let passed = Rc::new(Cell::new(false));
     let done = passed.clone();
     gpui_platform::headless().run(move |cx: &mut App| {
@@ -66,6 +80,24 @@ fn main() -> ExitCode {
             p.play();
         });
         cx.spawn(async move |cx| {
+            if denied {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                loop {
+                    let state = player.read_with(cx, |p, _| p.state().clone());
+                    if let PlaybackState::Failed(error) = state {
+                        assert_eq!(error.kind(), gpui_av_platform::ErrorKind::Unauthorized);
+                        assert!(!error.message().contains("Bearer invalid"));
+                        println!("invalid credentials rejected");
+                        done.set(true);
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                    assert!(Instant::now() < deadline && state != PlaybackState::Playing);
+                    cx.background_executor()
+                        .timer(Duration::from_millis(20))
+                        .await;
+                }
+            }
             wait_for(cx, &player, "play", |p| {
                 p.state() == &PlaybackState::Playing && p.position() > Duration::from_millis(200)
             })

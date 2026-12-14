@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// Where the media is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Location {
     /// A file on this machine.
@@ -11,12 +11,22 @@ pub enum Location {
     Url(String),
 }
 
+// Even the path of a signed URL can be a credential.
+impl fmt::Debug for Location {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(path) => f.debug_tuple("File").field(path).finish(),
+            Self::Url(_) => f.write_str("Url(<redacted>)"),
+        }
+    }
+}
+
 /// What to play: a file or a URL, plus the request headers a URL needs.
 ///
 /// A backend either sends every header with every request it makes for the
-/// source (range requests included) or fails with
+/// source origin (range requests included) or fails with
 /// [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported). It never
-/// drops them.
+/// forwards credentials to another origin. The backend controls Range.
 ///
 /// ```
 /// use gpui_av::Source;
@@ -104,6 +114,18 @@ impl Source {
         self
     }
 
+    // Validate once before any backend or fallback can omit or truncate
+    // a credential. RFC 9110 sections 5.1 and 5.5.
+    pub(crate) fn valid_headers(&self) -> bool {
+        self.headers.iter().all(|(name, value)| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+                && !value.bytes().any(|b| (b < 32 && b != b'\t') || b == 127)
+        })
+    }
+
     /// Where the media is.
     pub fn location(&self) -> &Location {
         &self.location
@@ -167,6 +189,18 @@ mod tests {
             source.headers(),
             [("authorization".to_string(), "two".to_string())]
         );
+    }
+
+    #[test]
+    fn signed_urls_are_private_in_debug_output() {
+        let url = "https://user:password@media.test/private-key?sig=token#fragment";
+        let source = Source::url(url);
+        for debug in [format!("{source:?}"), format!("{:#?}", source.location())] {
+            for secret in ["password", "private-key", "token", "fragment"] {
+                assert!(!debug.contains(secret));
+            }
+        }
+        assert_eq!(source.location(), &Location::Url(url.into()));
     }
 
     #[test]

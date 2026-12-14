@@ -107,7 +107,7 @@ impl Backend for MediaFoundationBackend {
                         let started = started.map_err(|error| {
                             Error::new(
                                 ErrorKind::Other,
-                                format!("cannot start the local proxy for {url}: {error}"),
+                                format!("cannot start the local proxy: {error}"),
                             )
                         })?;
                         let local = started.url().to_string();

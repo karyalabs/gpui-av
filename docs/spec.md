@@ -69,9 +69,21 @@ and [macOS](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/15
 reached the paused target without a completion event in a windowless host
 and reported unavailable native audio output. The [second run](https://github.com/karyalabs/gpui-av/actions/runs/49287517584/job/151646022459)
 confirmed the paused seek and GStreamer audio fallback. Video then ran
-past its duration before looping. Check whether ticking unmounted video
-on engine clock events releases the last frame without creating images.
+past its duration before looping. The [third run](https://github.com/karyalabs/gpui-av/actions/runs/49288305319/job/151648774315)
+passed both cases after draining unmounted video on engine clock events.
+It verified Media Foundation video and GStreamer WAV fallback. Native
+Windows audio output still needs a device check.
 Keep the comparison workflow manual while these checks run on PRs.
+
+For gate 4, use the [authenticated transport check](desktop-release.md#network-sources)
+with the package-built consumer. Verify rejection before opening malformed
+headers, credential routing across redirects, signed URL redaction and
+permission errors. GStreamer needs libsoup 3 for authenticated HTTP(S).
+The Linux fixed-proxy test passed 26 requests including HLS segments,
+an invalid credential and same-origin and cross-origin redirects.
+The Matty loopback test passed on Mattermost 10.5 with the seeded account.
+All 20 Linux decoder checks passed their assertions. Mixed-rate audio
+switching still emitted GStreamer audio metadata diagnostics.
 
 ### Scope on hold
 

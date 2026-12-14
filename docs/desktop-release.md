@@ -70,6 +70,12 @@ Record the OS, backend, device and remaining gaps in the release checklist.
   covered the saved card, local composer, scrolling away and back, seek,
   switching to audio, Escape and Close. The video file descriptor was
   absent after Escape. See the PR for the before and after captures.
+  A second test used a disposable Mattermost 10.5 server on loopback.
+  The seeded user posted both files. Anonymous requests were denied,
+  authenticated sync downloaded identical bytes, then both local files
+  played after logout. A main window test opened the saved media and
+  checked dismissal and pending request cancellation on channel and
+  server changes. See [Matty setup](https://github.com/karyalabs/matty/blob/9137205/docs/PINS.md#check-against-the-local-mattermost-server).
   Matty's own GPUI overrides apply to this evidence.
 
 ## Candidate changes
@@ -78,3 +84,34 @@ The platform crate provides `media_player` and `audio_player` without
 controls. Hosts can opt into `gpui-av-player` for controls and one active
 attachment with `release_on_close`. The libraries remain experimental.
 See the [checklist](spec.md) for outstanding work before release.
+
+## Network sources
+
+Use `Source::url(url).header("Authorization", value)` for authenticated
+HTTP(S). The player rejects malformed headers before opening a backend.
+Keep Range under the backend's control. Credentials should only reach
+the source origin, including after redirects. GStreamer requires libsoup 3
+for this path. Without it authenticated requests fail as unsupported.
+The AVFoundation HLS path with headers needs a URL ending in .m3u8.
+Source debug output omits URLs and header values. Avoid logging URLs
+or raw diagnostics from other tools and system decoders.
+
+After building the packages and fetching the sample, run
+`python3 scripts/check-network.py`. It starts a loopback-only test server,
+checks an invalid token, exercises same-origin and cross-origin redirects,
+and plays a short HLS VOD remux. It checks server requests for ranges
+and credential routing. The harness uses only dummy credentials. It
+does not establish adaptive switching, live streaming or arbitrary
+network proxy support.
+
+On Linux with GStreamer 1.26.2, the fixed-proxy check passed on the
+packaged host. To reproduce it, set `http_proxy=http://127.0.0.1:1` and
+`no_proxy=127.0.0.1,localhost` for that command. The intentional dead proxy
+exposes HLS segments that accidentally leave loopback.
+
+Run `bash scripts/check-linux.sh` for the Linux decoder tests. It uses
+the same MP4, FFmpeg and the [existing track fixture](../experiments/e27-tracks/fixture.sh)
+to cover seek, looping, embedded captions, track selection, missing files
+and standalone audio. The runner needs GStreamer base, good, bad and
+libav plugins, libsoup 3, FFmpeg and sha256sum. A passing assertion does
+not rule out native diagnostics. Inspect stderr for critical errors.

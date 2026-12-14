@@ -137,8 +137,17 @@ impl VideoPlayer {
     /// whether it is found at once or later.
     pub fn with_backend(source: Source, backend: Rc<dyn Backend>, cx: &mut Context<Self>) -> Self {
         let (name, presenter) = (backend.name(), backend.presenter());
-        let (sink, events) = EventSink::channel();
         let audio_only = source.is_audio_only();
+        if !source.valid_headers() {
+            return Self::failed(
+                audio_only,
+                name,
+                presenter,
+                Error::new(ErrorKind::Unsupported, "invalid HTTP request header"),
+                cx,
+            );
+        }
+        let (sink, events) = EventSink::channel();
         let session = match backend.open(source, sink, cx) {
             Ok(session) => session,
             Err(error) => return Self::failed(audio_only, name, presenter, error, cx),

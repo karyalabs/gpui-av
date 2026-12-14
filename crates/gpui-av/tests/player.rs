@@ -675,3 +675,26 @@ fn drop_details_are_optional_and_saturate() {
     assert_eq!(drops.total(), u64::MAX);
     assert_eq!(stats.frame_drops.unwrap().total(), 2);
 }
+
+#[gpui::test]
+fn invalid_headers_fail_before_backend_open(cx: &mut TestAppContext) {
+    for (name, value) in [
+        ("", "secret"),
+        ("Bad Name", "secret"),
+        ("Authorization", "secret\0truncated"),
+        ("X-Token", "secret\r\nsecond"),
+    ] {
+        let (backend, log) = scripted();
+        let source = source().header(name, value).audio_only();
+        let player = cx.new(|cx| VideoPlayer::with_backend(source, backend, cx));
+        player.read_with(cx, |p, _| {
+            assert!(p.is_audio_only());
+            let PlaybackState::Failed(error) = p.state() else {
+                panic!("expected a header error")
+            };
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+            assert!(!error.message().contains("secret"));
+        });
+        assert!(log.borrow().opened.is_empty());
+    }
+}

@@ -83,12 +83,8 @@ pub(crate) struct UrlRanges {
 
 impl UrlRanges {
     pub fn new(url: &str, headers: &[(String, String)]) -> Result<Self, Error> {
-        let url = Url::parse(url).ok_or_else(|| {
-            Error::new(
-                ErrorKind::Unsupported,
-                format!("not an http or https URL: {url}"),
-            )
-        })?;
+        let url = Url::parse(url)
+            .ok_or_else(|| Error::new(ErrorKind::Unsupported, "invalid HTTP or HTTPS URL"))?;
         // SAFETY: a plain WinHTTP call with static strings.
         let session = Handle::new(unsafe {
             WinHttpOpen(
@@ -297,12 +293,8 @@ impl RangeSource for UrlRanges {
 /// the source's headers on its origin.
 impl Fetch for UrlRanges {
     fn get(&self, url: &str, range: Option<(u64, Option<u64>)>) -> io::Result<HttpResponse> {
-        let parsed = Url::parse(url).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("not an http URL: {url}"),
-            )
-        })?;
+        let parsed = Url::parse(url)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid HTTP URL"))?;
         let (response, answered) = UrlRanges::get(self, parsed, range, None)?;
         Ok(HttpResponse {
             status: response.status as u16,

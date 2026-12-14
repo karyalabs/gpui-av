@@ -286,7 +286,7 @@ fn respond(
     let fail = |error: io::Error| {
         shared.keep_failure(Failure {
             kind: FailureKind::Io(error.kind()),
-            message: format!("{upstream}: {error}"),
+            message: format!("media request failed ({})", error.kind()),
         });
     };
     let mut response = match shared.fetch.open(&upstream, range) {
@@ -304,7 +304,7 @@ fn respond(
         };
         shared.keep_failure(Failure {
             kind: FailureKind::Io(kind),
-            message: format!("{upstream}: the server answered {}", response.status),
+            message: format!("media server returned HTTP {}", response.status),
         });
         return status(writer, &format!("{} Upstream", response.status));
     }
@@ -377,7 +377,7 @@ fn respond_playlist(
     if let Err(error) = read {
         shared.keep_failure(Failure {
             kind: FailureKind::Io(error.kind()),
-            message: format!("{upstream}: {error}"),
+            message: format!("media request failed ({})", error.kind()),
         });
         return status(writer, "502 Bad Gateway");
     }
@@ -776,10 +776,12 @@ mod tests {
     #[test]
     fn keeps_the_first_upstream_failure() {
         let upstream = Upstream;
-        let proxy = HlsProxy::start("https://media.test/private.m3u8", upstream).expect("start");
+        let proxy =
+            HlsProxy::start("https://media.test/private.m3u8?sig=secret", upstream).expect("start");
         let (head, _) = get(proxy.url(), None);
         assert!(head.contains("401"), "{head}");
         let failure = proxy.failure().expect("a failure");
+        assert_eq!(failure.message, "media server returned HTTP 401");
         assert_eq!(
             failure.kind,
             FailureKind::Io(io::ErrorKind::PermissionDenied)
