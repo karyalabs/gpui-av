@@ -418,27 +418,7 @@ Work in this order. Close an item with linked measurements or tests.
    to the target picture fell from 95.15 to 76.93 ms. All 160 measured
    seeks showed the requested timestamp. Track physical output and
    post-resume sync separately. Playback CPU and RSS did not improve.
-   [E27](../experiments/e27-tracks/) verified local GStreamer subtitle
-   selection before playback and mid-cue, alternate audio indices and
-   looping with and without video. Reject missing tracks, refresh buffered
-   local subtitles on a language change and keep up to eight timed cues
-   so early arrivals do not replace the current line. Flushing audio
-   changes triggered GStreamer diagnostics. Keep playbin's audio switch.
-   Check audible transitions, concurrent seeks and streaming separately.
-   [E29](../experiments/e29-preroll/) adds nonblocking text preroll
-   and preserves finite local cues within the existing history on seek.
-   The captioned full-player probe went from 72 missed lines to zero in
-   80 paused seeks per build. Embedded pixels matched the sidecar at
-   both captions and the gap. Keep cold seeks to unseen long captions
-   and network seeks open. CPU and seek latency rose in this series.
-   Investigate intermittent GStreamer audio metadata errors during
-   E27 mixed-rate audio-only track switches and loops. E29 reproduced
-   them on both builds despite correct reported track indices.
-   [E36](../experiments/e36-mappings/) compares audio-only playback
-   with mpv and adds a display-free [listen example](../crates/gpui-av-platform/examples/listen.rs).
-   Headless GPUI reduced median audio RSS from 53.54 to 52.15 MiB
-   across four pairs. CPU rose from 1.18% to 1.37%. Keep this launch
-   mode for standalone processes that never open windows.
+   See [track and audio evidence](spec.md#track-and-audio-evidence).
 6. [ ] [Shared control design](../experiments/e12-transport/README.md)
    has an initial implementation. Keep the picture unobstructed, with
    a thin seek rail, buffered range, clear play target, aligned elapsed
