@@ -131,7 +131,14 @@ Work in this order. Close an item with linked measurements or tests.
    against the same-size blank panel. [E18](../experiments/e18-composition/)
    measured full vs blank at 38.35 vs 36.18% CPU and 168.40 vs
    158.72 MiB RSS during playback. Both had zero idle root renders.
-   Investigate text and icon residency. Avoid per-frame UI animations.
+   [E25](../experiments/e25-atlas/) isolated text and icon residency.
+   Compact initial mask pages reduced incremental PSS for both groups
+   from 10.72 to 6.11 MiB with text first and 10.97 to 6.23 MiB with
+   icons first. A larger text sample saved less than 1 MiB. The full
+   player used 163.93 MiB RSS vs 170.56 MiB stock, but CPU rose from
+   36.12% to 37.04%. Adding the E24 shader gave 164.12 MiB and 36.33%.
+   Keep both changes optional. Check larger font repertoires, high DPI,
+   extra draw batches and GPU memory. Avoid per-frame UI animations.
 7. [ ] **Matty last.** Exercise the shipped attachment API in a scrolling
    message list, check cancellation and credential boundaries on redirects,
    and verify resources return to baseline as rows leave the window.
