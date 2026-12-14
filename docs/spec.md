@@ -784,6 +784,12 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   SubRip file (telling them apart by WebVTT's header; notes, styles,
   regions and cue settings are skipped, inline markup is stripped) into
   cues sorted by start, and answers which cues show at a position.
+  [E65](../experiments/e65-sidecars/) parses blocks without a line
+  table and skips cues older than the longest duration. On 7,200
+  nested cues, lookup CPU fell from 3.43 to 0.19 µs and peak probe
+  RSS from 2,714 to 2,294 KiB. Captioned full-player CPU measured
+  40.44 → 35.77%, RSS 168.89 → 168.52 MiB, drops 25 → 20. Startup
+  slowed and the repeat lost more frames. Keep playback targets open.
   `captions(&player).subtitles(&subtitles)` is a plain element that shows the cue
   due at the player's position at the bottom of its parent, styleable
   like a `div`. It needs no backend support and works on every backend

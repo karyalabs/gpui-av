@@ -42,6 +42,7 @@ pub struct Cue {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Subtitles {
     cues: Arc<[Cue]>,
+    longest: Duration,
 }
 
 /// Why a subtitle file could not be read.
@@ -74,55 +75,52 @@ impl Subtitles {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let webvtt = text.starts_with("WEBVTT");
         let mut cues = Vec::new();
-        let lines: Vec<&str> = text.lines().collect();
-        let mut index = 0;
+        let mut longest = Duration::ZERO;
+        let mut lines = text.lines().enumerate();
         if webvtt {
-            // The header block ends at the first blank line.
-            while index < lines.len() && !lines[index].trim().is_empty() {
-                index += 1;
-            }
+            lines
+                .by_ref()
+                .take_while(|(_, l)| !l.trim().is_empty())
+                .for_each(drop);
         }
-        while index < lines.len() {
-            // Skip blank lines between blocks.
-            while index < lines.len() && lines[index].trim().is_empty() {
-                index += 1;
-            }
-            let start = index;
-            while index < lines.len() && !lines[index].trim().is_empty() {
-                index += 1;
-            }
-            let block = &lines[start..index];
-            if block.is_empty() {
+        while let Some((start, first)) = lines.next() {
+            if first.trim().is_empty() {
                 continue;
             }
-            if webvtt && is_webvtt_metadata(block[0]) {
+            let mut block = lines.by_ref().take_while(|(_, l)| !l.trim().is_empty());
+            if webvtt && is_webvtt_metadata(first) {
+                block.for_each(drop);
                 continue;
             }
-            // An identifier line (a SubRip number, a WebVTT name) may come
-            // before the timing.
-            let Some(timing) = block.iter().position(|line| line.contains("-->")) else {
-                return Err(SubtitleError {
-                    line: start + 1,
-                    message: "a cue without a timing line",
-                });
+            // An optional identifier may precede the timing line.
+            let (index, timing) = if first.contains("-->") {
+                (start, first)
+            } else {
+                block
+                    .next()
+                    .filter(|(_, l)| l.contains("-->"))
+                    .ok_or(SubtitleError {
+                        line: start + 1,
+                        message: "a cue without a timing line",
+                    })?
             };
-            if timing > 1 {
-                return Err(SubtitleError {
-                    line: start + 1,
-                    message: "a cue without a timing line",
-                });
-            }
-            let line = start + timing + 1;
-            let (from, to) = parse_timing(block[timing]).ok_or(SubtitleError {
-                line,
+            let (from, to) = parse_timing(timing).ok_or(SubtitleError {
+                line: index + 1,
                 message: "a timing line that cannot be read",
             })?;
-            let text = block[timing + 1..]
-                .iter()
-                .map(|line| strip_markup(line))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let mut text = String::new();
+            for (i, (_, line)) in block.enumerate() {
+                if i > 0 {
+                    text.push('\n');
+                }
+                if line.contains(['<', '{', '&']) {
+                    text.push_str(&strip_markup(line));
+                } else {
+                    text.push_str(line);
+                }
+            }
             if to > from && !text.trim().is_empty() {
+                longest = longest.max(to - from);
                 cues.push(Cue {
                     start: from,
                     end: to,
@@ -131,7 +129,10 @@ impl Subtitles {
             }
         }
         cues.sort_by_key(|cue| cue.start);
-        Ok(Self { cues: cues.into() })
+        Ok(Self {
+            cues: cues.into(),
+            longest,
+        })
     }
 
     /// Every cue, by start time.
@@ -143,7 +144,12 @@ impl Subtitles {
     pub fn at(&self, position: Duration) -> impl Iterator<Item = &Cue> {
         // Cues starting after `position` cannot show yet.
         let upto = self.cues.partition_point(|cue| cue.start <= position);
-        self.cues[..upto]
+        // Ends need not be sorted. Even the longest cue starting at
+        // or before this bound has expired (the end is exclusive).
+        let first = position.checked_sub(self.longest).map_or(0, |bound| {
+            self.cues[..upto].partition_point(|cue| cue.start <= bound)
+        });
+        self.cues[first..upto]
             .iter()
             .filter(move |cue| position < cue.end)
     }
@@ -189,21 +195,24 @@ fn parse_time(text: &str) -> Option<Duration> {
         return None;
     }
     let millis: u64 = millis.parse().ok()?;
-    let parts: Vec<&str> = clock.split(':').collect();
+    let mut parts = clock.rsplit(':');
     let number = |part: &str| -> Option<u64> {
         (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| part.parse().ok())
             .flatten()
     };
-    let (hours, minutes, seconds) = match parts.as_slice() {
-        [hours, minutes, seconds] => (number(hours)?, number(minutes)?, number(seconds)?),
-        [minutes, seconds] => (0, number(minutes)?, number(seconds)?),
-        _ => return None,
+    let seconds = number(parts.next()?)?;
+    let minutes = number(parts.next()?)?;
+    let hours = match parts.next() {
+        Some(part) => number(part)?,
+        None => 0,
     };
-    if minutes > 59 || seconds > 59 {
+    if minutes > 59 || seconds > 59 || parts.next().is_some() {
         return None;
     }
-    let total = (hours * 3600 + minutes * 60 + seconds) * 1000 + millis;
+    let total = hours
+        .checked_mul(3_600_000)?
+        .checked_add((minutes * 60 + seconds) * 1000 + millis)?;
     Some(Duration::from_millis(total))
 }
 
@@ -338,6 +347,30 @@ mod tests {
 
     fn ms(millis: u64) -> Duration {
         Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn bounded_lookup_matches_a_scan_after_forward_and_backward_seeks() {
+        let track = Subtitles::parse(
+            "WEBVTT\n\n00:05.000 --> 00:06.000\na\n\n00:00.000 --> 00:08.000\nb\n\n00:05.000 --> 00:07.000\nc\n\n00:12.000 --> 00:14.000\nd",
+        ).unwrap();
+        assert_eq!(track.text_at(ms(5000)).as_deref(), Some("b\na\nc"));
+        for t in [14_000, 0, 7999, 8000, 6000, 12_000, 13_999, 5000, u64::MAX] {
+            let at = ms(t);
+            let expected = track.cues().iter().filter(|c| c.start <= at && at < c.end);
+            assert!(track.at(at).eq(expected));
+        }
+        assert_eq!(Subtitles::default().at(Duration::MAX).count(), 0);
+    }
+
+    #[test]
+    fn streaming_blocks_keep_line_numbers_and_reject_overflow() {
+        let text =
+            "WEBVTT\nheader\n\nNOTE\nignored\n\nname\n18446744073709551615:00:00.000 --> 01:00.000";
+        assert_eq!(Subtitles::parse(text).unwrap_err().line(), 8);
+        assert_eq!(parse_time("0:0:0:0.000"), None);
+        assert_eq!(parse_time("5124095576030:25:51.615"), Some(ms(u64::MAX)));
+        assert_eq!(parse_time("5124095576030:25:51.616"), None);
     }
 
     #[test]
