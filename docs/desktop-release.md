@@ -181,6 +181,23 @@ delivers confirmations over the existing bus. Both upstream source headers
 specify LGPL-2.0-or-later. The Rust implementation uses the installed
 library through its public API. No GStreamer source is included.
 
+## Linux sound server check
+
+After the package build and sample download, install PulseAudio,
+`pulseaudio-utils`, `gstreamer1.0-pulseaudio`, `gstreamer1.0-tools` and
+FFmpeg. Run `python3 scripts/check-output.py` on Linux. It starts a private
+PulseAudio server with one virtual sink and a local socket. Its monitor
+captures only that sink. The test uses the normal packaged audio and
+video players. It checks the last 250 ms of each phase for the expected
+level and frequency or silence. This checks settled output, not the time
+to silence or physical speaker output.
+
+The fixture uses the Big Buck Bunny video credited above with a generated
+640 Hz tone and a separate 320 Hz WAV. The frequency check adapts the
+[decoded tone test](https://github.com/karyalabs/gpui-av/blob/9d40e51bbd01b4f6c07d2c034a55d60ba2f9f3d3/experiments/e30-audio/check.py)
+from Karya Labs’ gpui-av audio switching work ([MIT](../LICENSE)).
+The temporary files and sound server are removed after the run.
+
 ## Device checks
 
 Use a machine with a display and an active audio output for each desktop

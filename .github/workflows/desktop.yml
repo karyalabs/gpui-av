@@ -11,6 +11,7 @@ on:
       - "scripts/check-packages.sh"
       - "scripts/desktop-smoke.rs"
       - "scripts/check-network.py"
+      - "scripts/check-output.py"
       - "scripts/check-linux.sh"
       - "scripts/make-desktop-tracks.sh"
       - "scripts/serve.py"
@@ -102,3 +103,10 @@ jobs:
         if: "!cancelled() && runner.os == 'Linux' && steps.fixtures.outcome == 'success'"
         timeout-minutes: 12
         run: bash scripts/check-linux.sh
+
+      - name: Volume, mute, pause and silence after close
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        run: |
+          sudo apt-get install -y pulseaudio pulseaudio-utils gstreamer1.0-pulseaudio gstreamer1.0-tools
+          python3 scripts/check-output.py

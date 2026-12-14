@@ -219,16 +219,75 @@ async fn cancel_loading(cx: &mut AsyncApp, player: &Entity<VideoPlayer>, dir: st
     println!("closed stalled player and played replacement through late response");
 }
 
+// scripts/check-output.py reads the private sound server's monitor at
+// each marker. Keep both the process and closed handles alive throughout.
+async fn monitor_output(cx: &mut AsyncApp, voice: std::path::PathBuf, movie: std::path::PathBuf) {
+    async fn sample(cx: &mut AsyncApp, phase: &str) {
+        cx.background_executor()
+            .timer(Duration::from_millis(1200))
+            .await;
+        println!("sample {phase}");
+    }
+    let first = cx.update(|cx| audio_player(Source::file(voice), cx));
+    first.update(cx, |p, cx| {
+        p.set_volume(1.0, cx);
+        p.play();
+    });
+    wait_for(cx, &first, "voice", |p| {
+        p.position() > Duration::from_millis(200)
+    })
+    .await;
+    sample(cx, "voice").await;
+    first.update(cx, |p, cx| p.set_volume(0.5, cx));
+    sample(cx, "half").await;
+    first.update(cx, |p, cx| p.set_muted(true, cx));
+    sample(cx, "mute").await;
+    first.update(cx, |p, cx| {
+        p.set_volume(1.0, cx);
+        p.set_muted(false, cx);
+    });
+    sample(cx, "unmute").await;
+    first.update(cx, |p, _| p.pause());
+    sample(cx, "pause").await;
+    first.update(cx, |p, _| p.play());
+    sample(cx, "resume").await;
+    first.update(cx, |p, cx| p.close(cx));
+    let second = cx.update(|cx| media_player(Source::file(movie), cx));
+    second.update(cx, |p, _| p.play());
+    wait_for(cx, &second, "movie", |p| {
+        p.position() > Duration::from_millis(200)
+    })
+    .await;
+    sample(cx, "movie").await;
+    second.update(cx, |p, cx| p.close(cx));
+    sample(cx, "close").await;
+    for player in [&first, &second] {
+        player.read_with(cx, |p, _| assert_eq!(p.state(), &PlaybackState::Closed));
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let mode = args
         .next()
-        .expect("video, audio, tracks, lifecycle, http, cancel or denied");
+        .expect("video, audio, tracks, lifecycle, monitor, http, cancel or denied");
     let audio = mode == "audio";
     let denied = mode == "denied";
     let passed = Rc::new(Cell::new(false));
     let done = passed.clone();
     gpui_platform::headless().run(move |cx: &mut App| {
+        if mode == "monitor" {
+            assert_eq!(std::env::var("PULSE_SINK").as_deref(), Ok("gpui_av_test"));
+            let voice = args.next().unwrap().into();
+            let movie = args.next().unwrap().into();
+            cx.spawn(async move |cx| {
+                monitor_output(cx, voice, movie).await;
+                done.set(true);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+            return;
+        }
         if mode == "lifecycle" {
             let video = args.next().expect("video file").into();
             let audio = args.next().expect("audio file").into();

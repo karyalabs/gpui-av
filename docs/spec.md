@@ -93,6 +93,13 @@ including visible frames, audible playback, synchronization and silence
 on dismissal. Windows CI used the GStreamer WAV fallback. Keep the
 mixed-rate GStreamer 1.26 audio issue open until the fix lands.
 
+The [Linux sound server check](desktop-release.md#linux-sound-server-check)
+measured 2896.5 RMS at full volume and 1448.2 at half on a 16-bit
+PulseAudio monitor. Mute, pause and close each measured zero. Restoring
+sound recovered the voice tone and switching to video replaced it with
+the expected second tone. The test keeps both player handles alive.
+The physical device checks remain open.
+
 #### Regression history
 
 The [Windows backend suite](https://github.com/karyalabs/gpui-av/actions/runs/49288305236/job/151648889999)
