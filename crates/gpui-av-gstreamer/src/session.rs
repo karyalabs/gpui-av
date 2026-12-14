@@ -14,7 +14,27 @@ use gpui_av::{
 };
 
 use crate::ffi;
-use crate::pipeline::{CUE_LIMIT, Event, Pipeline};
+use crate::pipeline::{CUE_LIMIT, Event, Pipeline, VideoStage};
+
+#[derive(Default)]
+struct VideoDrops {
+    seen: [u64; 4],
+    total: u64,
+}
+
+impl VideoDrops {
+    fn record(&mut self, stage: VideoStage, dropped: u64) {
+        let previous = &mut self.seen[stage as usize];
+        // A counter may restart if an element is replaced.
+        let delta = dropped.checked_sub(*previous).unwrap_or(dropped);
+        self.total = self.total.saturating_add(delta);
+        *previous = dropped;
+    }
+
+    fn flushed(&mut self) {
+        self.seen.fill(0);
+    }
+}
 
 /// A text sink can deliver the next cue before the current one expires.
 #[derive(Default)]
@@ -132,8 +152,7 @@ struct Inner {
     #[cfg(target_os = "linux")]
     overlay_failed: bool,
     presented: u64,
-    sink_dropped: u64,
-    sink_dropped_seen: u64,
+    video_drops: VideoDrops,
     drift_from: Option<Instant>,
     max_drift: Option<Duration>,
     /// Time spent in `paint_image` for new frames (GPUI's upload), for
@@ -181,8 +200,7 @@ impl GstSession {
             #[cfg(target_os = "linux")]
             overlay_failed: false,
             presented: 0,
-            sink_dropped: 0,
-            sink_dropped_seen: 0,
+            video_drops: VideoDrops::default(),
             drift_from: None,
             max_drift: None,
             upload: Duration::ZERO,
@@ -344,13 +362,7 @@ impl Inner {
                         self.pipeline.set_state(ffi::GST_STATE_PLAYING);
                     }
                 }
-                Event::SinkDropped(dropped) => {
-                    // The count restarts after a flush.
-                    self.sink_dropped += dropped
-                        .checked_sub(self.sink_dropped_seen)
-                        .unwrap_or(dropped);
-                    self.sink_dropped_seen = dropped;
-                }
+                Event::VideoDropped(stage, dropped) => self.video_drops.record(stage, dropped),
                 Event::Other => {}
             }
         }
@@ -527,6 +539,7 @@ impl Inner {
         if !self.pipeline.seek(position) {
             return false;
         }
+        self.video_drops.flushed();
         self.cues.seek(self.pipeline.local);
         self.drift_from = Some(Instant::now() + SETTLE);
         true
@@ -813,7 +826,10 @@ impl Session for GstSession {
         let counts = &inner.pipeline.shared.replacements;
         let mut stats = Stats::new(
             inner.presented,
-            counts.dropped.load(Ordering::Relaxed) + inner.sink_dropped,
+            counts
+                .dropped
+                .load(Ordering::Relaxed)
+                .saturating_add(inner.video_drops.total),
         );
         stats.last_frame_pts = inner.shown_pts;
         stats.frames_unmounted = counts.unmounted.load(Ordering::Relaxed);
@@ -921,6 +937,23 @@ mod tests {
     use gpui::{AppContext, TestAppContext};
     use gpui_av::{PlayerEvent, Source, VideoPlayer};
     use std::cell::Cell;
+
+    #[test]
+    fn qos_counters_are_independent_and_restart_after_flush() {
+        use VideoStage::*;
+        let mut drops = VideoDrops::default();
+        for (stage, count) in [(Sink, 1), (Flip, 1), (Flip, 3), (Decoder, 20), (Sink, 1)] {
+            drops.record(stage, count);
+        }
+        assert_eq!(drops.total, 24);
+        drops.record(Convert, 2);
+        drops.record(Decoder, 1);
+        assert_eq!(drops.total, 27);
+        drops.flushed();
+        drops.record(Sink, 1);
+        drops.record(Flip, 4);
+        assert_eq!(drops.total, 32);
+    }
 
     #[test]
     fn early_cues_preserve_the_active_caption_and_history_is_bounded() {

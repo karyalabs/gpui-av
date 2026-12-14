@@ -205,6 +205,8 @@ fn main() {
                 "rss_mib": metrics::resident_memory().map(|bytes| bytes as f64 / 1048576.),
                 "renders": (!controls).then_some(end_renders - renders),
                 "presented": shown,
+                "start_picture_ns": start.last_frame_pts.map(|pts| pts.as_nanos()),
+                "end_picture_ns": end.last_frame_pts.map(|pts| pts.as_nanos()),
                 "dropped": end.frames_dropped - start.frames_dropped,
                 "unmounted": end.frames_unmounted - start.frames_unmounted,
                 "video_fps": shown as f64 / elapsed,
