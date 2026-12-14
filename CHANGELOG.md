@@ -16,6 +16,10 @@ and commit the application's lockfile.
 - Applications can open local files or URLs. Authenticated GStreamer
   playback requires libsoup 3. Malformed headers fail before opening a
   decoder. Library diagnostics omit source URLs and header values.
+- On macOS, closing during a seek cancels the pending operation so
+  AVFoundation can release the playback item. Open players on the main
+  thread. A fully covered GPUI window can keep playing audio while
+  drawing pauses until the window becomes visible again.
 - Windows handles paused seeks and looping before the first paint and
   checks local MP4 media boxes for explicit overruns. Standalone audio
   can use the GStreamer fallback when native output is unavailable.

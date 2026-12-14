@@ -93,6 +93,31 @@ Record the OS, backend, device and remaining gaps in the release checklist.
   attachment checks passed again, including a fresh seeded server.
   Clippy, formatting and the dependency isolation checks passed.
 
+### Attachment access after logout
+
+The [main-thread device test](https://github.com/karyalabs/matty/blob/5510f673d9de7021d0e1981a6c725eebf48b9a69/crates/matty-app/tests/media/device.rs)
+ran with gpui-av `bcecad5` on Debian 13 and GStreamer 1.26.2. Both
+the mock run and a fresh seeded Mattermost 10.5 run passed. Follow
+[Matty’s setup](https://github.com/karyalabs/matty/blob/5510f673d9de7021d0e1981a6c725eebf48b9a69/docs/PINS.md#check-against-the-local-mattermost-server)
+with a disposable server and the MP4 and WAV above.
+
+For each format, the test posted a file, checked anonymous denial and
+downloaded it with a second session through Matty’s sync engine. After
+logout, the downloading session received HTTP 401 for the same file.
+The posting session still fetched the original bytes before deleting
+the post. The saved copy matched exactly and played after both sessions
+signed out. Seeking, switching from video to voice while retaining the
+old handle and closing the replacement passed. The test used muted
+playback. It verifies the server revoked access while previously saved
+local files remained playable. It does not exercise a live UI sign-out.
+
+At [Matty 129364e](https://github.com/karyalabs/matty/commit/129364e70cc8c75f906eef3e531c0184ce26a161)
+the Linux library suite passed 862 tests with none ignored, including
+eight preview and channel checks. The follow-up at `5510f67` changed
+the live test and its instructions only. The new two-session check
+ran on Linux. See the [Mac retest](#macos-retest-at-bcecad5) for the
+main-thread fix and local UI results.
+
 ## Candidate changes
 
 The platform crate provides `media_player` and `audio_player` without
@@ -168,6 +193,31 @@ After the last cycle the host gives the event loop two seconds to drain,
 then checks for surviving `AVPlayer` and `AVPlayerItem` instances. A weak
 GPUI handle can expire while a pending seek still holds its native item.
 Use the standalone host so no other player contributes to the count.
+
+### Extended Linux lifecycle check
+
+After the package build and fixture setup, run the following in Bash.
+Use the same binary for the entire run so that a process restart cannot
+hide retained resources.
+
+```sh
+set -o pipefail
+GPUI_AV_CYCLES=1000 "$bin/desktop-smoke" lifecycle "$clip" voice.wav | tee lifecycle.log
+```
+
+On Debian 13 with GStreamer 1.26.2, the packaged consumer built at
+`bcecad5` released all 3,000 GPUI players in 1,000 consecutive cycles.
+Neither fixture remained open at shutdown. Each cycle ended with 16
+file descriptors and 18–21 threads. The first and last 100 cycles had
+median resident sizes of 106.6 and 106.7 MiB respectively. The largest
+end-of-cycle sample was 123.1 MiB and the last sample was 104.8 MiB.
+
+This was a muted, windowless run lasting 9 min 17 s with a private
+48 kHz PulseAudio null sink. A monitor reader was attached after about
+45 cycles to keep the sink active. Its output was discarded. Timing
+depends on sink scheduling. These samples cover repeated teardown and
+recovery, and cannot establish a long-term memory bound, audible silence
+or behavior under sustained video rendering.
 
 ## Asynchronous track selection
 
