@@ -85,6 +85,13 @@ memory rose from 73,736 KiB to 110,364 KiB by cycle 20 and measured
 110,168 KiB at cycle 100. This covers the windowless host. Check native
 output and mounted views separately.
 
+A local merge of [#89](https://github.com/karyalabs/gpui-av/pull/89)
+at 8a3ec3e with [#136](https://github.com/karyalabs/gpui-av/pull/136)
+at dc99eb6 passed 21 Linux decoder assertions. Its E30 isolated PCM test
+matched all 32 windows across both track directions, immediate and delayed
+switches, audio alone and unmounted video. No critical diagnostics were
+logged. This evidence applies only to that combination.
+
 ### Scope on hold
 
 The [research archive](research.md) preserves E1–E66 results, methods,

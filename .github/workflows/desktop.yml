@@ -11,6 +11,7 @@ on:
       - "scripts/check-packages.sh"
       - "scripts/desktop-smoke.rs"
       - "scripts/check-network.py"
+      - "scripts/check-linux.sh"
       - "scripts/serve.py"
 
 permissions:
@@ -78,3 +79,8 @@ jobs:
         timeout-minutes: 4
         shell: bash
         run: target/debug/desktop-smoke lifecycle 'clips/real/Big Buck Bunny.mp4' voice.wav
+
+      - name: Decoder, track, caption and cancellation tests
+        if: runner.os == 'Linux'
+        timeout-minutes: 12
+        run: bash scripts/check-linux.sh
