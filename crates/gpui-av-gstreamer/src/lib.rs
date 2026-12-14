@@ -120,8 +120,18 @@ mod native {
                 let spawned = std::thread::Builder::new()
                     .name("gstreamer-load".into())
                     .spawn(move || {
-                        let _ = ffi::api();
+                        let started = std::env::var_os("GPUI_AV_GSTREAMER_STATS")
+                            .map(|_| std::time::Instant::now());
+                        let available = ffi::api().is_ok();
                         drop(done);
+                        if let Some(started) = started {
+                            use std::io::Write;
+                            let _ = writeln!(
+                                std::io::stderr(),
+                                "gpui-av-gstreamer: loader finished in {:.2} ms, available={available}",
+                                started.elapsed().as_secs_f64() * 1000.0
+                            );
+                        }
                     });
                 if let Err(error) = spawned {
                     eprintln!(
