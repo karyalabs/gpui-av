@@ -286,13 +286,6 @@ impl Inner {
         if self.failed {
             return;
         }
-        if self.pipeline.headers_refused() {
-            self.fail(Error::new(
-                ErrorKind::Unsupported,
-                "GStreamer's source for this URL cannot send request headers",
-            ));
-            return;
-        }
         if let Some(error) = self.truncated() {
             self.fail(error);
             return;

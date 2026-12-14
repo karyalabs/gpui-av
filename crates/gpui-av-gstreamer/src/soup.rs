@@ -96,13 +96,13 @@ impl SoupFetch {
         let headers = headers
             .iter()
             .filter(|(name, _)| !name.eq_ignore_ascii_case("range"))
-            .filter_map(|(name, value)| {
+            .map(|(name, value)| {
                 Some((
                     CString::new(name.as_str()).ok()?,
                     CString::new(value.as_str()).ok()?,
                 ))
             })
-            .collect();
+            .collect::<Option<Vec<_>>>()?;
         Some(Self {
             api,
             origin: origin(url)?,
@@ -117,7 +117,7 @@ impl SoupFetch {
 
     /// One GET without following a redirect.
     fn send(&self, url: &str, range: Option<(u64, Option<u64>)>) -> io::Result<Body> {
-        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, format!("not a URL: {url}"));
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "invalid HTTP URL");
         let text = CString::new(url).map_err(|_| invalid())?;
         let soup = &self.api.soup;
         // SAFETY: libsoup calls with valid strings; the session, message and
@@ -158,10 +158,9 @@ impl SoupFetch {
             body.stream =
                 (soup.soup_session_send)(body.session, message, self.cancellation.raw, &mut error);
             if body.stream.is_null() {
-                let message = ffi::take_error(&self.api.glib, error)
-                    .map(|(_, _, message)| message)
-                    .unwrap_or_else(|| "the request failed".into());
-                return Err(io::Error::other(format!("{url}: {message}")));
+                // The native diagnostic may contain a full signed URL.
+                let _ = ffi::take_error(&self.api.glib, error);
+                return Err(io::Error::other("media request failed"));
             }
             Ok(body)
         }
@@ -414,6 +413,34 @@ mod tests {
             let expected = path.starts_with("/hop/").then(|| TOKEN.to_string());
             assert_eq!(token, expected, "{path}");
         }
+    }
+
+    #[test]
+    fn denied_range_keeps_status_without_leaking_the_signed_url() {
+        let (port, _) = server(b"0123456789".to_vec());
+        let url = format!("http://127.0.0.1:{port}/denied?sig=private");
+        let Some(fetch) = fetch(&url) else { return };
+        let proxy = HlsProxy::start(&url, fetch).unwrap();
+        let (host, path) = proxy
+            .url()
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let mut client = std::net::TcpStream::connect(host).unwrap();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        write!(client, "GET /{path} HTTP/1.0\r\nRange: bytes=2-5\r\n\r\n").unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 401"));
+        let failure = proxy.failure().expect("upstream denial");
+        assert_eq!(
+            failure.kind,
+            gpui_av_remux::FailureKind::Io(std::io::ErrorKind::PermissionDenied)
+        );
+        assert!(!failure.message.contains("private"));
     }
 
     #[test]

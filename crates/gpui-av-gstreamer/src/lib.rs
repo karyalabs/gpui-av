@@ -92,9 +92,9 @@ mod native {
     /// Plays media with GStreamer's `playbin` and draws it as GPUI images.
     ///
     /// Sources: file paths, and URLs GStreamer can open (`http` and
-    /// `https` through its `souphttpsrc`). Request headers go with every
-    /// request for the media; a URL whose source element cannot send them
-    /// fails as `Unsupported` instead of loading without them.
+    /// `https` through its `souphttpsrc`). Authenticated requests require
+    /// libsoup 3 so that headers stay on the original origin, including
+    /// after a redirect. Without it they fail as `Unsupported`.
     #[derive(Clone, Copy, Debug, Default)]
     pub struct GStreamerBackend;
 
@@ -200,15 +200,16 @@ mod native {
             // after a redirect to anywhere.
             let proxy = match source.location() {
                 Location::Url(url) if !source.headers().is_empty() => {
-                    match SoupFetch::new(url, source.headers()) {
-                        Some(fetch) => Some(HlsProxy::start(url, fetch).map_err(|error| {
-                            Error::new(
-                                ErrorKind::Network,
-                                format!("cannot start the local proxy for {url}: {error}"),
-                            )
-                        })?),
-                        None => None,
-                    }
+                    let fetch = SoupFetch::new(url, source.headers()).ok_or_else(|| {
+                        Error::new(ErrorKind::Unsupported,
+                            "authenticated playback requires libsoup 3, an HTTP(S) URL and valid headers")
+                    })?;
+                    Some(HlsProxy::start(url, fetch).map_err(|error| {
+                        Error::new(
+                            ErrorKind::Network,
+                            format!("cannot start the local proxy: {error}"),
+                        )
+                    })?)
                 }
                 _ => None,
             };

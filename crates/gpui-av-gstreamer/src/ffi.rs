@@ -170,7 +170,6 @@ library!(GObject {
     g_type_name_from_instance: unsafe extern "C" fn(*mut c_void) -> *const c_char,
     g_object_set: unsafe extern "C" fn(*mut c_void, *const c_char, ...),
     g_object_get: unsafe extern "C" fn(*mut c_void, *const c_char, ...),
-    g_object_class_find_property: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     g_signal_connect_data: unsafe extern "C" fn(
         *mut c_void,
         *const c_char,
@@ -326,9 +325,6 @@ library!(Gst {
     gst_structure_get_int: unsafe extern "C" fn(*const c_void, *const c_char, *mut c_int) -> gboolean,
     gst_structure_get_fraction: unsafe extern "C" fn(*const c_void, *const c_char, *mut c_int, *mut c_int) -> gboolean,
     gst_structure_get_string: unsafe extern "C" fn(*const c_void, *const c_char) -> *const c_char,
-    gst_structure_new_empty: unsafe extern "C" fn(*const c_char) -> *mut c_void,
-    gst_structure_set: unsafe extern "C" fn(*mut c_void, *const c_char, ...),
-    gst_structure_free: unsafe extern "C" fn(*mut c_void),
     gst_structure_to_string: unsafe extern "C" fn(*const c_void) -> *mut c_char,
     gst_sample_get_buffer: unsafe extern "C" fn(*mut c_void) -> *mut GstBuffer,
     gst_sample_get_caps: unsafe extern "C" fn(*mut c_void) -> *mut c_void,

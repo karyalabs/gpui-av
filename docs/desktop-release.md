@@ -78,3 +78,22 @@ The platform crate provides `media_player` and `audio_player` without
 controls. Hosts can opt into `gpui-av-player` for controls and one active
 attachment with `release_on_close`. The libraries remain experimental.
 See the [checklist](spec.md) for outstanding work before release.
+
+## Network sources
+
+Use `Source::url(url).header("Authorization", value)` for authenticated
+HTTP(S). The player rejects malformed headers before opening a backend.
+Keep Range under the backend's control. Credentials should only reach
+the source origin, including after redirects. GStreamer requires libsoup 3
+for this path. Without it authenticated requests fail as unsupported.
+The AVFoundation HLS path with headers needs a URL ending in .m3u8.
+Source debug output omits URLs and header values. Avoid logging URLs
+or raw diagnostics from other tools and system decoders.
+
+After building the packages and fetching the sample, run
+`python3 scripts/check-network.py`. It starts a loopback-only test server,
+checks an invalid token, exercises same-origin and cross-origin redirects,
+and plays a short HLS VOD remux. It checks server requests for ranges
+and credential routing. The harness uses only dummy credentials. It
+does not establish adaptive switching, live streaming or arbitrary
+network proxy support.

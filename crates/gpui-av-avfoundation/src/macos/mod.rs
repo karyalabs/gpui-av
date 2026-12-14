@@ -145,18 +145,14 @@ fn proxied(source: &Source) -> Result<Option<gpui_av_remux::HlsProxy>, Error> {
     if source.headers().is_empty() || !names_playlist(url) {
         return Ok(None);
     }
-    let requests = remote::Requests::new(url, source.headers()).ok_or_else(|| {
-        Error::new(
-            ErrorKind::Unsupported,
-            format!("not an http or https URL: {url}"),
-        )
-    })?;
+    let requests = remote::Requests::new(url, source.headers())
+        .ok_or_else(|| Error::new(ErrorKind::Unsupported, "invalid HTTP or HTTPS URL"))?;
     gpui_av_remux::HlsProxy::start(url, requests)
         .map(Some)
         .map_err(|error| {
             Error::new(
                 ErrorKind::Other,
-                format!("cannot start the local proxy for {url}: {error}"),
+                format!("cannot start the local proxy: {error}"),
             )
         })
 }
@@ -176,12 +172,8 @@ fn remuxed(source: &Source) -> Result<Option<gpui_av_remux::HlsServer>, Error> {
         if !names_matroska(url) {
             return Ok(None);
         }
-        let ranges = remote::UrlRanges::new(url, source.headers()).ok_or_else(|| {
-            Error::new(
-                ErrorKind::Unsupported,
-                format!("not an http or https URL: {url}"),
-            )
-        })?;
+        let ranges = remote::UrlRanges::new(url, source.headers())
+            .ok_or_else(|| Error::new(ErrorKind::Unsupported, "invalid HTTP or HTTPS URL"))?;
         // Reading the header takes a few requests: not on the main thread.
         let server = gpui_av_remux::HlsServer::open_in_background(move || {
             gpui_av_remux::Remuxer::open(gpui_av_remux::RangeReader::new(ranges))
@@ -189,7 +181,7 @@ fn remuxed(source: &Source) -> Result<Option<gpui_av_remux::HlsServer>, Error> {
         .map_err(|error| {
             Error::new(
                 ErrorKind::Other,
-                format!("cannot start the local server for {url}: {error}"),
+                format!("cannot start the local server: {error}"),
             )
         })?;
         return Ok(Some(server));
@@ -278,7 +270,7 @@ fn asset_for(source: &Source) -> Result<(Retained<AVURLAsset>, Option<loader::Lo
         let url = source.as_url().unwrap_or_default();
         return loader::asset(url, source.headers())
             .map(|(asset, loader)| (asset, Some(loader)))
-            .ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("not a valid URL: {url}")));
+            .ok_or_else(|| Error::new(ErrorKind::Unsupported, "invalid media URL"));
     }
     // SAFETY: `url` is a valid NSURL, and there are no options.
     let asset = unsafe { AVURLAsset::initWithURL_options(AVURLAsset::alloc(), &url, None) };
@@ -312,9 +304,9 @@ fn web_url(url: &str) -> Result<Retained<NSURL>, Error> {
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
         return Err(Error::new(
             ErrorKind::Unsupported,
-            format!("only http and https URLs are supported, not {url}"),
+            "only HTTP and HTTPS URLs are supported",
         ));
     }
     NSURL::URLWithString(&NSString::from_str(url))
-        .ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("not a valid URL: {url}")))
+        .ok_or_else(|| Error::new(ErrorKind::Unsupported, "invalid media URL"))
 }
