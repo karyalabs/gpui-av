@@ -98,7 +98,9 @@ measured 2896.5 RMS at full volume and 1448.2 at half on a 16-bit
 PulseAudio monitor. Mute, pause and close each measured zero. Restoring
 sound recovered the voice tone and switching to video replaced it with
 the expected second tone. The test keeps both player handles alive.
-The physical device checks remain open.
+The [virtual display check](desktop-release.md#picture-and-sound-cues)
+detected all seven picture and sound pairs both continuously and with
+a two-second pause. The physical device checks remain open.
 
 #### Regression history
 
