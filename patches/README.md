@@ -18,6 +18,11 @@ the host chooses an override.
 | [painter](../experiments/e37-painter/) | Draw quads in scene order without a depth buffer | Can shade hidden content in overlapping windows and panels |
 | [reuse](../experiments/e10-texture-reuse/) | Keep one compatible video texture for reuse | Extra memory while paused, mixed CPU and frame results |
 
+The painter variant affects every window. In [E38](../experiments/e38-occlusion/)
+it saved memory in all twelve pairs but used more CPU in all four
+trials behind an opaque panel. Keep stock GPUI for overlapping panels.
+If testing painter, include captions and the actual host's clipping.
+
 ## Try it locally
 
 From the gpui-av repository, use Python 3.12+ and Git. Pick a new

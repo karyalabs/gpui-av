@@ -161,6 +161,12 @@ Work in this order. Close an item with linked measurements or tests.
    seek p95 increased from 57.34 to 70.21 ms. Keep painter order
    experimental. Compare overdraw under opaque panels and captions
    before any upstream proposal. All five RGB fixtures matched.
+   [E38](../experiments/e38-occlusion/) compared captioned playback
+   in three layouts. Painter used less RSS in all 12 pairs but more
+   CPU behind an opaque panel in all four pairs. Stock delivered
+   960/960 there at 25.83% CPU. Open stock used 29.95% median CPU
+   with two losses, so the full-player goal remains open. Keep stock
+   depth testing. Verify moving panels and physical GPU overdraw.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
