@@ -55,6 +55,15 @@ native transport and Matty validation. The eight library manifests now use
 2–6 open until the remaining platform, network and lifecycle checks have
 evidence.
 
+The first packaged runs passed muted transport for video and standalone
+audio on [Linux](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641431412)
+and [macOS](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641432003).
+[Windows](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641431835)
+reached the paused target without a completion event in a windowless host
+and reported unavailable native audio output. Test bounded frame ticks
+before the first paint and report which backend handles audio on retry.
+Keep the comparison workflow manual while these checks run on PRs.
+
 ### Scope on hold
 
 The [research archive](research.md) preserves E1–E66 results, methods,

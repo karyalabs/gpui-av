@@ -1,6 +1,6 @@
 //! Standalone consumer of the packaged public API. Each invocation uses
 //! a real platform event loop, one local file and no controls or window.
-use gpui::{App, AppContext, AsyncApp, Entity};
+use gpui::{App, AsyncApp, Entity};
 use gpui_av_platform::{
     PlaybackState, PlayerEvent, Source, VideoPlayer, audio_player, media_player,
 };

@@ -50,9 +50,16 @@ jobs:
           bash scripts/fetch-real-clips.sh --sample
           ffmpeg -v error -i 'clips/real/Big Buck Bunny.mp4' -map 0:a:0 -t 8 -ac 1 -ar 44100 -c:a pcm_s16le voice.wav
       - name: Video transport
+        env:
+          GPUI_AV_MEDIAFOUNDATION_TRACE: "1"
         timeout-minutes: 3
         shell: bash
         run: target/debug/desktop-smoke video 'clips/real/Big Buck Bunny.mp4'
+      # A hosted Windows VM can have no audio endpoint. Exercise the
+      # supported fallback and keep the chosen backend visible in the log.
+      - name: Install the Windows audio fallback
+        if: runner.os == 'Windows' && !cancelled() && steps.fixtures.outcome == 'success'
+        run: choco install gstreamer -y --no-progress
       - name: Audio-only transport
         if: always() && steps.fixtures.outcome == 'success'
         timeout-minutes: 3

@@ -51,7 +51,8 @@ TOML
 for dir in crates/*; do
   name=${dir##*/}
   archive="$name-0.1.0"
-  tar -xzf "$CARGO_TARGET_DIR/package/$archive.crate" -C check
+  # Rebuild changed sources even when tar entries carry Cargo’s fixed timestamp.
+  tar -xzmf "$CARGO_TARGET_DIR/package/$archive.crate" -C check
   cmp LICENSE "check/$archive/LICENSE"
   printf '%s = { path = "%s" }\n' "$name" "$archive" >>check/Cargo.toml
 done
