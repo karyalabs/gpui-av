@@ -250,8 +250,28 @@ Work in this order. Close an item with linked measurements or tests.
    failed on d12713d and passes with a moved frame. Avoiding one copy
    of 640×360 BGRA per frame removes 21.09 MiB/s of copied payload at
    24 fps. The original media buffer still needs a copy and GPUI still
-   uploads the image. Measure actual CPU and RSS separately. Run E40
-   on changes to native session and engine code.
+   uploads the image. [E47](../experiments/e47-frame-move/) found
+   that per-frame copy time fell from 0.63 to 0.23 ms. Across eleven
+   matched pairs with sound, stock player CPU moved from 32.81% to
+   31.31%, RSS from 166.60 to 165.15 MiB and losses from 75 to 34.
+   RSS fell in ten pairs. Large stalls on both builds make the CPU
+   and delivery difference uncertain. Paused CPU and seek p95 rose
+   slightly. All nine captioned picture checks matched. Keep measuring
+   sustained playback. Run E40 on native session and engine changes.
+   [Windows](../experiments/e40-native/#native-frame-move-verification)
+   delivered 240/240 pictures and 20/20 exact seeks. The macOS video
+   timer overran to 21.47 s despite no reported drops. Separate timer
+   wakeup from delivery to the foreground in the next probe.
+   In [four fresh pairs](../experiments/e47-frame-move/#fresh-external-reference)
+   with sound, mpv x11 used 19.10% CPU and 80.82 MiB RSS vs stock
+   gpui-av at 30.69% and 165.30 MiB. GPUI submitted 954/958 pictures.
+   The only GPUI run under 30% still dropped a picture.
+   [E48](../experiments/e48-direct/) bypassed GPUI's pending copy
+   for dedicated BGRA images by staging immediately on the queue.
+   In eight matched pairs CPU rose from 32.08% to 33.42%, active
+   RSS from 165.17 to 165.79 MiB and seek p95 from 60.68 to 76.63 ms.
+   Reported drops fell from 17 to 12. Keep deferred uploads. Recheck
+   pressure from abandoned uploads before considering GPU trials.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

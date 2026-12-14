@@ -1,0 +1,18 @@
+trace
+    302 E48 direct 640x360
+      1 E48 fallback 10x2
+      1 E48 fallback 2x11
+      2 E48 fallback 34x34
+      2 E48 fallback 3x7
+      5 E48 fallback 40x40
+      2 E48 fallback 4x9
+      1 E48 fallback 6x10
+      1 E48 fallback 6x9
+      1 E48 fallback 7x12
+      3 E48 fallback 7x8
+     17 E48 fallback 7x9
+      1 E48 fallback 8x11
+      1 E48 fallback 9x1
+fixture
+      5 E48 direct 640x80
+      1 E48 fallback 320x40
