@@ -371,6 +371,11 @@ Work in this order. Close an item with linked measurements or tests.
    authenticated streaming, cancellation, bad input and offline recovery
    through each available backend. Include real audio output, first paint,
    p95 seek-to-picture and sync after seek. Publish failures by platform.
+   [E59](../experiments/e59-playlists/) shares one immutable URL between
+   both proxy indexes and requests. With 20,004 synthetic HLS segments,
+   median paired RSS fell about 1 MiB for short URLs and 4.66 MiB
+   for signed URLs in two series. Short URL CPU results varied.
+   Retained entries still grow with unique URLs until proxy shutdown.
    [E23](../experiments/e23-seeking/) batches paused local GStreamer
    seeks until the next foreground turn. Six requests in one update
    cost 55.23 ms of process CPU on average, down from 70.17 ms. P95
