@@ -23,8 +23,13 @@ Work in this order. Close an item with linked measurements or tests.
    [E11](../experiments/e11-backend/README.md) also tests returning to
    a paused video after seeking with the view removed.
 2. [x] [Linux bus notifications](../experiments/e11-backend/notifications/README.md)
-   reduced paused CPU for both video and audio. The 20 ms timer remains
-   for captions and fallback. Seek, error and timed cue probes passed.
+   reduced paused CPU for both video and audio. [E28](../experiments/e28-captions/)
+   now collects embedded captions on demand. The 20 ms deadline remains
+   for transitions and fallback. With captions, paused CPU fell from
+   1.22% to 0.14% for the backend and 1.28% to 0.44% with controls.
+   Active video measured 33.85% CPU and 185.96 MiB RSS with one drop
+   in four runs of the captioned remux. Keep the original MP4 target
+   separate. Seek, error and timed cue probes passed.
    The 100-cycle teardown probe checks handle release, RSS and descriptors.
    Keep profiling cold startup and retained memory. Limiting glibc arenas
    in one diagnostic flattened the growth over 100 opens. Do not change

@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "support/captions.rs"]
+mod captions;
 #[path = "support/memory.rs"]
 mod memory;
 #[path = "../src/metrics.rs"]
@@ -25,6 +27,7 @@ fn main() {
 }
 
 fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
+    let captions = std::env::args().nth(2).as_deref() == Some("--captions");
     gpui_av_platform::init(cx);
     let source = Source::file(path);
     let initial = rss();
@@ -46,6 +49,9 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
     });
     player.update(cx, |p, cx| {
         p.set_muted(true, cx);
+        if captions {
+            p.select_text_track(Some(0));
+        }
         p.play();
     });
     cx.spawn(async move |cx| {
@@ -59,6 +65,9 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
             (p.backend_name(), p.position(), p.stats())
         };
         let (backend, position, before) = player.read_with(cx, snapshot);
+        if captions {
+            player.read_with(cx, |p, _| captions::check(p, "Orchard"));
+        }
         let cpu = metrics::cpu_time().unwrap();
         let start = Instant::now();
         cx.background_executor().timer(wait(10000)).await;
@@ -68,15 +77,23 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         let active = rss();
         let memory = memory::snapshot();
         assert!((end - position).as_secs_f64() > 9.5);
+        if captions {
+            player.read_with(cx, |p, _| captions::check(p, "Forest"));
+        }
         player.update(cx, |p, _| p.pause());
         cx.background_executor().timer(wait(250)).await;
         let paused = player.read_with(cx, |p, _| p.position());
         let cpu = metrics::cpu_time().unwrap();
+        let switches = captions.then(captions::switches).flatten();
         let idle = Instant::now();
         cx.background_executor().timer(wait(2000)).await;
         let idle_cpu =
             (metrics::cpu_time().unwrap() - cpu).as_secs_f64() / idle.elapsed().as_secs_f64();
+        let switches = switches.and_then(|start| captions::switches()?.checked_sub(start));
         player.read_with(cx, |p, _| {
+            if captions {
+                captions::check(p, "Forest");
+            }
             assert_eq!(p.state(), &PlaybackState::Paused);
             assert!(p.position().abs_diff(paused) < wait(100));
         });
@@ -112,6 +129,9 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
             "seek_ms":latency.as_secs_f64()*1000.,
             "paused_cpu_percent": idle_cpu*100.
         });
+        if captions {
+            result["paused_switches"] = json!(switches);
+        }
         if let Some(active) = memory {
             result["active_memory"] = active;
             result["released_memory"] = json!(memory::snapshot());
