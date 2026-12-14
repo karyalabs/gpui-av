@@ -121,6 +121,8 @@ struct Inner {
     reported: PlaybackState,
     /// The media prerolled: its properties are known.
     loaded: bool,
+    /// Refreshed with MediaInfo at preroll and on DURATION_CHANGED.
+    reported_duration: Option<Duration>,
     failed: bool,
     /// The app asked for playback or a pause.
     started: bool,
@@ -178,6 +180,7 @@ impl GstSession {
             events,
             reported: PlaybackState::Loading,
             loaded: false,
+            reported_duration: None,
             failed: false,
             started: false,
             wants_play: false,
@@ -499,6 +502,7 @@ impl Inner {
             audio_track: self.pipeline.audio_track(),
             text_track: self.text_on.then(|| self.pipeline.text_track()).flatten(),
         };
+        self.reported_duration = info.duration;
         self.events.info(info);
     }
 
@@ -824,7 +828,7 @@ impl Session for GstSession {
         if !inner.loaded {
             return Vec::new();
         }
-        inner.pipeline.buffered()
+        inner.pipeline.buffered(inner.reported_duration)
     }
 
     fn stats(&self) -> Stats {
@@ -1114,6 +1118,24 @@ mod tests {
         };
         let paused = |p: &VideoPlayer| p.state() == &PlaybackState::Paused;
         await_player(&player, cx, |p| paused(p) && queued(Duration::ZERO));
+        // A missing duration must fall back to a live query. A subsequent
+        // metadata refresh must replace the previous duration.
+        {
+            let mut session = inner.borrow_mut();
+            let duration = session.pipeline.duration().unwrap();
+            let check = |ranges: Vec<std::ops::Range<Duration>>| {
+                assert_eq!(ranges.len(), 1);
+                assert_eq!(ranges[0], Duration::ZERO..duration);
+            };
+            check(session.pipeline.buffered(None));
+            assert_eq!(session.reported_duration, Some(duration));
+            session.reported_duration = Some(Duration::from_millis(1));
+            let cached = session.pipeline.buffered(session.reported_duration);
+            assert_eq!(cached[0].end, Duration::from_millis(1));
+            session.send_info();
+            assert_eq!(session.reported_duration, Some(duration));
+            check(session.pipeline.buffered(session.reported_duration));
+        }
         let first = mount();
         let second = mount();
         let image = paint();
@@ -1404,6 +1426,9 @@ mod tests {
         player.read_with(cx, |p, _| {
             assert_eq!(p.state(), &PlaybackState::Paused);
             assert!(p.position().abs_diff(Duration::from_secs(3)) < Duration::from_millis(250));
+            let ranges = p.buffered();
+            assert_eq!(ranges.len(), 1);
+            assert_eq!(ranges[0], Duration::ZERO..p.duration().unwrap());
         });
     }
 

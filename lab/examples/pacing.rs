@@ -153,7 +153,9 @@ fn main() {
         // E40 reads these rows even if the process fails during a later phase.
         let probe = mode.as_deref() == Some("--probe-lifecycle");
         let with_sound = mode.as_deref() == Some("--lifecycle-with-sound");
+        let boundary_stall = mode.as_deref() == Some("--boundary-stall");
         let lifecycle = with_sound
+            || boundary_stall
             || probe
             || resume
             || panel.is_some()
@@ -242,7 +244,7 @@ fn main() {
                         .await;
                 }
                 let first = started.elapsed().as_secs_f64() * 1000.;
-                if with_sound {
+                if with_sound || boundary_stall {
                     // The first picture can precede the audio device clock by seconds.
                     while view.read_with(cx, snapshot).1.last_frame_pts < Some(Duration::from_secs(3)) {
                         assert!(warmup.elapsed() < Duration::from_secs(15), "video clock stalled");
@@ -293,7 +295,16 @@ fn main() {
                 cx.update(|cx| cx.quit());
                 return;
             }
+            // E46 diagnostic only. Keep streaming while the foreground
+            // cannot paint, immediately before the starting snapshot.
+            let boundary = boundary_stall.then(|| {
+                let (_, stats, clock, _) = view.read_with(cx, snapshot);
+                std::thread::sleep(Duration::from_millis(180));
+                (stats, clock)
+            });
+            let read_start = Instant::now();
             let (renders, start, position, backend) = view.read_with(cx, snapshot);
+            let start_read = read_start.elapsed();
             assert!(start.frames_presented > 0, "no picture after warmup");
             if captions {
                 view.read_with(cx, |v, cx| captions::check(v.player.read(cx), "Orchard"));
@@ -309,7 +320,9 @@ fn main() {
             let server_percent = server_cpu()
                 .zip(server_start)
                 .map(|(end, start)| (end - start) * 100. / elapsed);
+            let read_end = Instant::now();
             let (end_renders, end, end_position, _) = view.read_with(cx, snapshot);
+            let end_read = read_end.elapsed();
             let shown = end.frames_presented - start.frames_presented;
             assert!(shown > 0 && end_position > position, "playback stalled");
             let mut row = json!({
@@ -323,6 +336,10 @@ fn main() {
                 "rss_mib": metrics::resident_memory().map(|bytes| bytes as f64 / 1048576.),
                 "renders": (!controls).then_some(end_renders - renders),
                 "presented": shown,
+                "start_clock_ns": position.as_nanos(),
+                "end_clock_ns": end_position.as_nanos(),
+                "start_read_ns": start_read.as_nanos(),
+                "end_read_ns": end_read.as_nanos(),
                 "start_picture_ns": start.last_frame_pts.map(|pts| pts.as_nanos()),
                 "end_picture_ns": end.last_frame_pts.map(|pts| pts.as_nanos()),
                 "dropped": end.frames_dropped - start.frames_dropped,
@@ -331,6 +348,14 @@ fn main() {
                 "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),
             });
+            if let Some((prior, clock)) = boundary {
+                row["boundary"] = json!({
+                    "prior_clock_ns": clock.as_nanos(),
+                    "prior_picture_ns": prior.last_frame_pts.map(|pts| pts.as_nanos()),
+                    "submitted": start.frames_presented - prior.frames_presented,
+                    "reported_drops": start.frames_dropped - prior.frames_dropped,
+                });
+            }
             if let Some(name) = panel_name {
                 row["panel"] = json!(name);
             }
@@ -592,6 +617,21 @@ fn main() {
                 row["seek_p95_ms"] = json!(seeks[18]);
                 if probe {
                     checkpoint("seeked", &row);
+                }
+                // E46. Run only after the playback, idle and seek measurements.
+                if std::env::var_os("GPUI_AV_BUFFER_PROBE").is_some() {
+                    row["buffer_probe"] = player.read_with(cx, |p, _| {
+                        let expected = Duration::ZERO..p.duration().expect("finite local file");
+                        let count = 10_000;
+                        let cpu = metrics::cpu_time().unwrap();
+                        let wall = Instant::now();
+                        for _ in 0..count {
+                            assert_eq!(std::hint::black_box(p.buffered()), std::slice::from_ref(&expected));
+                        }
+                        let elapsed = wall.elapsed();
+                        let used = metrics::cpu_time().unwrap() - cpu;
+                        json!({"calls": count, "elapsed_ns": elapsed.as_nanos(), "cpu_ns": used.as_nanos()})
+                    });
                 }
                 drop(events);
                 let weak = player.downgrade();

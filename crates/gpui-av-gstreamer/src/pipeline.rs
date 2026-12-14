@@ -575,13 +575,18 @@ impl Pipeline {
     /// The stretches that can play without waiting for the network: all
     /// of a local file, otherwise what playbin's buffering query reports
     /// (time ranges, or percentages of `duration`).
-    pub fn buffered(&self) -> Vec<Range<Duration>> {
+    pub fn buffered(&self, reported_duration: Option<Duration>) -> Vec<Range<Duration>> {
+        if self.local {
+            // A transport can ask on every paint. Avoid a synchronous query
+            // through the graph when we already know the whole file range.
+            return reported_duration
+                .or_else(|| self.duration())
+                .map(|end| vec![Duration::ZERO..end])
+                .unwrap_or_default();
+        }
         let Some(duration) = self.duration() else {
             return Vec::new();
         };
-        if self.local {
-            return vec![Duration::ZERO..duration];
-        }
         let gst = &self.api.gst;
         // SAFETY: a new query we own and free; a valid element; plain out
         // parameters, read only for indices the query says it has.

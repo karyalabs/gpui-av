@@ -24,7 +24,7 @@ class SoundTests(unittest.TestCase):
         self.assertEqual(report.validate(self.reference, {}), (5, {}))
         for row in (dict(self.reference, ao="null"), dict(self.reference, window=[640, 360]),
                     dict(self.reference, start_picture_ns=3_083_333_333),
-                    dict(self.stock, blank_bar=True), dict(self.stock, seek_samples_ms=[]),
+                    dict(self.stock, boundary={}), dict(self.stock, blank_bar=True), dict(self.stock, seek_samples_ms=[]),
                     dict(self.stock, start_picture_ns=1_600_000_000), dict(self.stock, matches=[])):
             with self.assertRaises(ValueError):
                 report.validate(row, {1800: 0, 7800: 240})

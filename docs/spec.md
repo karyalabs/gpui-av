@@ -236,6 +236,15 @@ Work in this order. Close an item with linked measurements or tests.
    unexplained intervals. Eight RGB checks matched. Keep stock GPUI.
    Check the mask savings separately in populated hosts and measure
    opacity scan cost on higher resolutions before proposing upstream.
+   [E46](../experiments/e46-buffered/) reuses the local file duration
+   for buffered ranges. Per-call time fell from 28.61 to 0.036 µs.
+   Stock player CPU moved from 37.63% to 33.19%, RSS from 166.33 to
+   166.81 MiB and reported drops from 12 to 3. The isolated saving
+   explains only a small part of the CPU difference. Two controlled
+   foreground stalls reproduced three unexplained picture intervals
+   each. The starting counter already included three replacements
+   while the old picture remained on screen. Record both boundary
+   clocks and keep stress runs separate. E45's exact cause is unknown.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
