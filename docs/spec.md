@@ -167,6 +167,13 @@ Work in this order. Close an item with linked measurements or tests.
    960/960 there at 25.83% CPU. Open stock used 29.95% median CPU
    with two losses, so the full-player goal remains open. Keep stock
    depth testing. Verify moving panels and physical GPU overdraw.
+   [E39](../experiments/e39-preroll/) skips the copy and wakeup for
+   repeated GStreamer samples already accepted by a mounted view.
+   Across four full sessions with 80 resumes per build, copies fell
+   from 1,820 to 1,660. Active CPU was 30.47% vs 30.44%, RSS 170.09
+   vs 170.08 MiB. Mean resume CPU rose from 71.13 to 72.74 ms.
+   Keep the performance target open. Check one extra reported loss
+   on a resume with four submissions across four packet intervals.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

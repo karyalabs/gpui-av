@@ -590,6 +590,7 @@ impl Inner {
                 .latest
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
+                .pending
                 .is_some()
         {
             // GPUI uses weak references for automatic atlas cleanup.
@@ -1102,6 +1103,7 @@ mod tests {
                 .latest
                 .lock()
                 .unwrap()
+                .pending
                 .as_ref()
                 .is_some_and(|frame| frame.pts == Some(target))
         };
@@ -1136,6 +1138,30 @@ mod tests {
             player.read_with(cx, |p, _| p.stats().last_frame_pts),
             Some(next)
         );
+
+        // Now seek while mounted so the callback supplies a ready picture.
+        // On resume, appsink replays that timestamp before advancing.
+        // No second handoff should be visible to the returning view.
+        player.update(cx, |p, _| p.seek(target));
+        await_player(&player, cx, |p| paused(p) && queued(target));
+        let accepted = paint();
+        player.update(cx, |p, _| p.play());
+        await_player(&player, cx, |_| {
+            let session = inner.borrow();
+            let inbox = session.pipeline.shared.latest.lock().unwrap();
+            if let Some(frame) = &inbox.pending {
+                assert!(
+                    frame.pts.is_some_and(|pts| pts > target),
+                    "replayed preroll"
+                );
+                true
+            } else {
+                false
+            }
+        });
+        assert!(accepted.upgrade().is_some());
+        paint();
+        assert!(accepted.upgrade().is_none());
     }
 
     fn await_player(

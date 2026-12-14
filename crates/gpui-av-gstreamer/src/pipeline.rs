@@ -119,10 +119,33 @@ impl Replacements {
     }
 }
 
+/// Keep the handoff and its timestamp under the same lock. A ready
+/// picture cannot fail to map on the UI thread. A deferred one can.
+#[derive(Default)]
+pub(crate) struct Inbox {
+    pub pending: Option<Frame>,
+    accepted: Option<Duration>,
+}
+
+impl Inbox {
+    pub fn take(&mut self) -> Option<Frame> {
+        let frame = self.pending.take()?;
+        self.accepted = match &frame.picture {
+            Picture::Ready(_) => frame.pts,
+            Picture::Deferred(_) => None,
+        };
+        Some(frame)
+    }
+
+    fn already_shown(&self, pts: Duration) -> bool {
+        self.pending.is_none() && self.accepted == Some(pts)
+    }
+}
+
 /// Shared between the appsink's callbacks and the session.
 pub(crate) struct Shared {
     events: gpui_av::EventSink,
-    pub latest: Mutex<Option<Frame>>,
+    pub latest: Mutex<Inbox>,
     pub replacements: Replacements,
     #[cfg(feature = "planar")]
     converter: Mutex<Option<Box<crate::planar::Converter>>>,
@@ -1418,7 +1441,26 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             return ffi::GST_FLOW_OK;
         }
         let pts = (*buffer).pts;
-        let picture = if shared.mounts.load(Ordering::Relaxed) == 0 {
+        // Appsink returns the preroll again on play. A seek can also
+        // deliver additional samples clipped to that same timestamp.
+        // Inner::take_frame already ignores those if the picture is
+        // shown. Avoid the copy and wakeup only in that exact case.
+        // A new preroll, a pending replacement or an unknown timestamp
+        // must still go through the normal handoff.
+        let mounted = shared.mounts.load(Ordering::Relaxed) != 0;
+        if mounted
+            && !preroll
+            && pts != ffi::GST_CLOCK_TIME_NONE
+            && shared.last_pts.load(Ordering::Relaxed) == pts + 1
+            && shared
+                .latest
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .already_shown(Duration::from_nanos(pts))
+        {
+            return ffi::GST_FLOW_OK;
+        }
+        let picture = if !mounted {
             Picture::Deferred(sample)
         } else {
             let Some(image) = sample.copy(shared) else {
@@ -1442,7 +1484,7 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             .unwrap_or_else(|error| error.into_inner());
         let pts = frame.pts;
         let deferred = matches!(frame.picture, Picture::Deferred(_));
-        if let Some(old) = latest.replace(frame) {
+        if let Some(old) = latest.pending.replace(frame) {
             // Keep transitions and sink lateness in the ordinary drop count.
             let hidden = deferred && matches!(old.picture, Picture::Deferred(_));
             shared.replacements.record(old.pts, pts, hidden);
@@ -1592,6 +1634,33 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn duplicate_filter_requires_an_accepted_picture_and_no_pending_frame() {
+        let mut inbox = Inbox::default();
+        let ready = |pts| Frame {
+            pts,
+            picture: Picture::Ready(picture(1, 1, vec![0; 4]).unwrap()),
+        };
+        let zero = Duration::ZERO;
+        let later = Duration::from_millis(42);
+        assert!(!inbox.already_shown(zero));
+        inbox.pending = Some(ready(Some(zero)));
+        assert!(!inbox.already_shown(zero));
+        inbox.take().unwrap();
+        assert!(inbox.already_shown(zero));
+        assert!(!inbox.already_shown(later));
+        assert!(inbox.take().is_none());
+        assert!(inbox.already_shown(zero));
+        inbox.pending = Some(ready(Some(later)));
+        assert!(!inbox.already_shown(zero));
+        assert!(!inbox.already_shown(later));
+        inbox.take().unwrap();
+        assert!(inbox.already_shown(later));
+        inbox.pending = Some(ready(None));
+        inbox.take().unwrap();
+        assert!(!inbox.already_shown(later));
+    }
 
     #[test]
     fn unmounted_replacements_do_not_inflate_drops_on_return() {
