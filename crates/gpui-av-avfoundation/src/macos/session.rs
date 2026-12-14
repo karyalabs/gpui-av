@@ -786,6 +786,9 @@ impl Drop for AvSession {
         // SAFETY: plain AVFoundation commands on the main thread.
         unsafe {
             inner.player.pause();
+            // Detaching the item during a seek can leave AVFoundation
+            // holding the item and its asset after the player is gone.
+            inner.item.cancelPendingSeeks();
             if let Some(output) = &inner.output {
                 inner.item.removeOutput(output);
             }

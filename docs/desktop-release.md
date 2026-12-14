@@ -161,6 +161,14 @@ prints process memory, file descriptor and thread counts. These short
 runs catch retained players and files. They cannot establish a long-term
 memory ceiling or audible silence.
 
+On macOS, opt into the native allocation check with
+`GPUI_AV_CHECK_HEAP=1 "$bin/desktop-smoke" lifecycle "$clip" voice.wav`.
+This requires permission for `/usr/bin/heap` to inspect the test process.
+After the last cycle the host gives the event loop two seconds to drain,
+then checks for surviving `AVPlayer` and `AVPlayerItem` instances. A weak
+GPUI handle can expire while a pending seek still holds its native item.
+Use the standalone host so no other player contributes to the count.
+
 ## Asynchronous track selection
 
 GStreamer 1.28 commits input changes on a streaming thread. A host should
@@ -266,3 +274,71 @@ result. Keep fallback results separate from native playback.
 Attach results to the [release checklist](spec.md#release-checklist).
 Keep a failed or unavailable device check open. A passing transport log
 alone cannot confirm the display or speaker output.
+
+### macOS device run, 2026-12-14
+
+Tested `4cf4ebc` and the cleanup fix on an M4 Max MacBook Pro running
+macOS 27.3 (26C60), with the built-in Liquid Retina XDR display and
+MacBook Pro Speakers selected at 48 kHz. Rust 1.100.1 built all eight
+packages and the stock GPUI 0.3.16 consumer. Playback used AVFoundation.
+
+**Startup and sound.** One capture showed Loading while sound advanced.
+A Music permission prompt was reported during testing. Its timing is
+unknown. After removing a trial activation call, we ran the packaged
+player five more times. The first launch showed black for about six
+seconds and missed three flashes. Video recovered before the window
+gained focus. No modal dialog was detected during the delay. Window
+coverage was unknown. The next four launches showed picture within
+0.5 s. Two short runs captured all three expected pairs each. The two
+full runs are below. The startup delay remains unexplained. The example
+keeps its original focus behavior.
+
+The native close button exited successfully. The windowless `listen`
+example finished an eight-second mono excerpt. With a quiet 1379 Hz
+marker in a second WAV, the process finished at 8.32 s. The marker
+disappeared on completion and on termination at 4 s. Other system
+audio was present, so this check applies only to the marker.
+
+**Synchronization.** A temporary ScreenCaptureKit probe compared the
+center pixel of the window (green above 220) with the first 20 ms audio
+block above 0.01 RMS using sample presentation timestamps. Both runs
+captured seven flashes and seven tones. In the pause test two pairs
+appeared before the title-bar click that brought the player forward.
+
+| Run | Picture minus audio in ms, in playback order |
+| --- | --- |
+| Continuous | 69, 57, 57, 57, 57, 57, 57 |
+| Two-second pause after cue 3 | 61, 55, 70, 69, 60, 71, 64 |
+
+Captured picture consistently followed sound. Block boundaries, refresh
+and capture latency affect these observations. Physical lip sync and
+speaker output remain unverified. A separate muted 1080p60 run reported
+3,558 frames presented, zero dropped and 13.93 ms maximum drift between
+frame timestamps and the player clock. That measures a different interval.
+
+**Transport and cleanup.** MP4 and WAV passed pause, seek completion,
+resume, looping, end and close. The track check selected alternate audio
+and showed and cleared Orchard. Authenticated loopback made 22 requests.
+Before the fix, ten cycles released every GPUI entity but left seven
+AVPlayerItems after two seconds. Cancelling pending seeks before detaching
+the item left zero native players and items after both ten and twenty
+cycles. In a separate 110-cycle run all 330 GPUI entities expired. Samples
+around 5, 25 and 49 seconds each found one native item during playback
+and physical footprints of 35.0, 35.5 and 23.0 MB. The original run had
+7 and 34 items at the first two samples. Longer stability runs remain open.
+
+**Matty.** A disposable build of [Matty 130b74d](https://github.com/karyalabs/matty/commit/130b74deb29ba17b0ca7a0d2290cd594cce1b059)
+used gpui-av `15a4287` and GPUI `ccda7dc`. Its preview fixtures supplied
+a 640 Hz MP4 and 320 Hz WAV as saved cards and composer paths. Both
+opened after scrolling away and back. Seeking advanced picture and audio
+timelines. Halving volume lowered captured video audio RMS from 0.0132 to
+0.0067. Mute, Escape and Close gave silent intervals. Neither file appeared
+in `lsof` after dismissal. A fixture called `open_saved` during playback
+and injected a failed download. The current tone continued through the
+failure and subsequent opens replaced it with the expected tone.
+
+The standard attachment test failed AVFoundation's main-thread check.
+Both files passed the mock download and playback assertions with a
+temporary main-thread harness servicing the macOS run loop between polls.
+Retest the integrated harness and updated backend, a real failed download,
+channel changes during playback and sign-out.

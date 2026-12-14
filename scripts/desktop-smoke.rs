@@ -175,6 +175,32 @@ async fn lifecycle(cx: &mut AsyncApp, video: std::path::PathBuf, audio: std::pat
                 .await;
         }
     }
+    // A released GPUI entity can still leave an AVPlayerItem behind.
+    // Opt in locally because heap needs permission to inspect this process.
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("GPUI_AV_CHECK_HEAP").is_some() {
+        cx.background_executor().timer(Duration::from_secs(2)).await;
+        let output = std::process::Command::new("/usr/bin/heap")
+            .arg(std::process::id().to_string())
+            .output()
+            .expect("run macOS heap");
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && report.contains("CLASS_NAME") && report.contains("ObjC"),
+            "cannot read native object counts: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for row in report.lines() {
+            assert!(
+                !matches!(
+                    row.split_whitespace().nth(3),
+                    Some("AVPlayer" | "AVPlayerItem")
+                ),
+                "native playback object after shutdown: {row}"
+            );
+        }
+        println!("no AVPlayer or AVPlayerItem after shutdown");
+    }
     println!("released all {} players", released.len());
 }
 
