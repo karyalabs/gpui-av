@@ -82,3 +82,39 @@ class ProbeTest(TestCase):
                 output.return_value = json.dumps({**row, **change})
                 with self.assertRaises(RuntimeError):
                     probe.fallback_audio(args)
+
+    def test_wall_overrun_independent_of_media_clock(self):
+        stamp = dict(background_ns=10_001_000_000, foreground_wait_ns=2_000_000, guard_requested=False)
+        row = dict(seconds=10.003, media_seconds=10, timer=stamp)
+        probe.check_timer(row, False)
+        for change in (dict(guard_requested=True), dict(foreground_wait_ns=-1),
+                       dict(background_ns=0), dict(background_ns=None)):
+            with self.assertRaisesRegex(ValueError, "timer split"):
+                probe.check_timer(dict(row, timer=dict(stamp, **change)), False)
+        for key in ("background_ns", "foreground_wait_ns"):
+            overrun = dict(stamp, **{key: stamp[key] + 9_000_000_000})
+            with self.assertRaisesRegex(ValueError, "wall time"):
+                probe.check_timer(dict(row, seconds=19.003, timer=overrun), False)
+
+    @mock.patch("probe.subprocess.check_output")
+    def test_timing_keeps_failed_attempts(self, output):
+        def attempt(command, timeout):
+            guarded = "--guard" in command
+            delay = 2 if output.call_count == 1 else 0
+            return json.dumps(dict(backend="avfoundation", presenter="surface", blank_bar=False,
+                                   seconds=10+delay, media_seconds=10, presented=240,
+                                   timer=dict(background_ns=10**10, foreground_wait_ns=delay*10**9,
+                                              guard_requested=guarded)))
+
+        output.side_effect = attempt
+        stream = io.StringIO()
+        with mock.patch.object(probe.compare, "CLIP") as clip, \
+             mock.patch.object(probe.compare, "DIGEST", probe.sha256(b"clip").hexdigest()), \
+             mock.patch.object(probe.sys, "platform", "darwin"), redirect_stdout(stream):
+            clip.read_bytes.return_value = b"clip"
+            failures = probe.timing(argparse.Namespace(examples=probe.Path(".")))
+        self.assertEqual(failures, [1])
+        rows = [json.loads(line) for line in stream.getvalue().splitlines()]
+        self.assertEqual([r["guard"] for r in rows], [False, True, True, False])
+        self.assertEqual(rows[0]["metrics"]["seconds"], 12)
+        self.assertIn("wall time", rows[0]["error"])

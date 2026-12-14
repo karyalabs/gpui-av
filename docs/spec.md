@@ -263,8 +263,11 @@ Work in this order. Close an item with linked measurements or tests.
    sustained playback. Run E40 on native session and engine changes.
    [Windows](../experiments/e40-native/#native-frame-move-verification)
    delivered 240/240 pictures and 20/20 exact seeks. The macOS video
-   timer overran to 21.47 s despite no reported drops. Separate timer
-   wakeup from delivery to the foreground in the next probe.
+   timer overran to 21.47 s despite no reported drops. The E40 probe now
+   measures background timer completion and foreground resumption
+   separately. Reject overruns in either wall or media time. Compare
+   with a temporary macOS activity guard in separate ABBA diagnostics
+   before attributing the delays to App Nap.
    In [four fresh pairs](../experiments/e47-frame-move/#fresh-external-reference)
    with sound, mpv x11 used 19.10% CPU and 80.82 MiB RSS vs stock
    gpui-av at 30.69% and 165.30 MiB. GPUI submitted 954/958 pictures.

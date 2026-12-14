@@ -11,6 +11,44 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e13-reference"))
 import compare
 
 
+def check_timer(row, guard):
+    stamp = row.get("timer", {})
+    wake, wait = stamp.get("background_ns"), stamp.get("foreground_wait_ns")
+    if (stamp.get("guard_requested") is not guard
+            or not all(type(t) is int and t >= 0 for t in (wake, wait))
+            or abs((wake + wait) / 1e9 - row["seconds"]) > 1e-8):
+        raise ValueError("missing or inconsistent timer split")
+    if not 9.5 <= row["seconds"] <= 10.5:
+        raise ValueError("wall time outside ten-second window")
+
+
+def timing(args):
+    """Independent ABBA diagnostic. Retain overruns and failed attempts."""
+    if sha256(compare.CLIP.read_bytes()).hexdigest() != compare.DIGEST:
+        raise ValueError("wrong sample")
+    args.audio = args.unmounted = False
+    binary = args.examples / ("pacing.exe" if sys.platform == "win32" else "pacing")
+    failures = []
+    for attempt, guard in enumerate((False, True, True, False), 1):
+        record = dict(mode="timing", player="gpui", system=platform.system(),
+                      machine=platform.machine(), sample=compare.DIGEST, guard=guard)
+        command = [binary.resolve(), compare.CLIP, "--probe-timing"]
+        if guard:
+            command.append("--guard")
+        try:
+            row = json.loads(subprocess.check_output(command, timeout=60))
+            record["metrics"] = row
+            compare.validate_gpui(row, args)
+            check_timer(row, guard)
+            if not 9.5 <= row["media_seconds"] <= 10.5 or row["presented"] <= 0:
+                raise ValueError("invalid playback interval")
+        except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            record["error"] = f"{type(error).__name__}: {error}"
+            failures.append(attempt)
+        print(json.dumps(record), flush=True)
+    return failures
+
+
 def video(args, record):
     command = [args.lab.resolve(), compare.CLIP, "--probe-lifecycle"]
     try:
@@ -77,6 +115,8 @@ def probe(args, windows_audio=False):
                 else:
                     row = run(args)
                 record["metrics"] = row
+                if run is compare.gpui and not args.audio:
+                    check_timer(row, False)
                 if not 9.5 <= row["media_seconds"] <= 10.5:
                     raise ValueError("media time outside ten-second window")
                 if not (row["rss_mib"] > 0 and row["cpu_percent"] >= 0):
@@ -97,10 +137,12 @@ if __name__ == "__main__":
     parser.add_argument("--ao", default="auto")
     parser.add_argument("--vo", default="gpu-next")
     parser.add_argument("--hwdec", default="auto-safe")
-    parser.add_argument("--windows-audio", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--timing", action="store_true", help="compare foreground timing with and without an activity guard")
+    modes.add_argument("--windows-audio", action="store_true",
                         help="probe mpv WASAPI and platform audio after installing GStreamer")
     args = parser.parse_args()
-    failures = probe(args, args.windows_audio)
+    failures = timing(args) if args.timing else probe(args, args.windows_audio)
     if failures:
         print(f"Incomplete probe: {failures}", file=sys.stderr)
         sys.exit(3)
