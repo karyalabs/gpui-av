@@ -6,19 +6,44 @@ Linux, and the browser on the web.
 
 A Karya Labs community project; not part of or endorsed by Zed.
 
-**Status: early, shipping continuously.** Video plays on macOS, Linux, Windows and
-in Chrome through one API; nothing is published to crates.io yet. The plan,
-the roadmap (section 5.3) and the experiments behind it are in
-[docs/spec.md](docs/spec.md).
+**Preparing 0.1.0 for Linux, macOS and Windows.** Matty is the first
+consumer. Follow the [release checklist](docs/spec.md). The crates are
+unpublished. Renderer experiments are [on hold](docs/research.md).
 
-The workspace uses Rust 1.100.1 and stock `gpui-pre` and
-`gpui-pre-platform` 0.3.16 from crates.io. No GPUI fork is required.
-See the [embedding guide](crates/gpui-av-player/README.md) for version pins.
+## Add playback to an existing GPUI app
 
-Start with the standard install. [Optional renderer patches](patches/README.md)
-let hosts test smaller text and icon atlases, a simpler image shader or
-texture reuse. See the [paired playback measurements](experiments/e25-atlas/)
-and check memory and frame delivery in your own window.
+Use one media dependency for custom controls or standalone audio.
+The desktop workspace uses Rust 1.100.1 and stock `gpui-pre` and
+`gpui-pre-platform` 0.3.16. Keep your GPUI source and version consistent
+across the app. Pin the tested Git revision in your lockfile.
+
+```toml
+[dependencies]
+gpui-av-platform = { git = "https://github.com/karyalabs/gpui-av" }
+```
+
+```rust
+use gpui_av_platform::{Source, audio_player, media_player, video};
+
+// Keep the returned entity in your view.
+let source = Source::file(path);
+let player = if voice_note {
+    audio_player(source, cx)
+} else {
+    media_player(source, cx)
+};
+player.update(cx, |p, _| p.play());
+
+// For video, render inside a sized parent
+video(&player).size_full()
+```
+
+The helpers use your registered backend or choose the platform default.
+Use `player.update(cx, |p, cx| p.close(cx))` when dismissing a preview.
+Subscribe to `PlayerEvent::StateChanged` for errors and completion.
+See the runnable [video](crates/gpui-av-platform/examples/play.rs) and
+[windowless audio](crates/gpui-av-platform/examples/listen.rs) examples.
+The following controls are optional.
 
 ## Play attachments in a message list
 

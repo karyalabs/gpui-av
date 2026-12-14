@@ -20,10 +20,10 @@ play 1080p60 smoothly inside a GPUI window, with sound, behind the public
 
   ```sh
   scripts/make-clips.sh clips
-  cargo build --release -p gpui-av-avfoundation --example play
-  /usr/bin/time -l target/release/examples/play --quit-after 61 clips/h264-1920x1080-60fps.mp4
-  target/release/examples/play --seek-test clips/h264-1920x1080-60fps.mp4
-  target/release/examples/play --header "Authorization: Bearer test-token" http://127.0.0.1:8765/ok/clip.mp4
+  cargo build --release -p gpui-av-avfoundation --example avfoundation
+  /usr/bin/time -l target/release/examples/avfoundation --quit-after 61 clips/h264-1920x1080-60fps.mp4
+  target/release/examples/avfoundation --seek-test clips/h264-1920x1080-60fps.mp4
+  target/release/examples/avfoundation --header "Authorization: Bearer test-token" http://127.0.0.1:8765/ok/clip.mp4
   ```
 
   Add `--muted` for long runs. The example logs state changes, media info, position, frames presented
