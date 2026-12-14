@@ -18,6 +18,9 @@ use smallvec::SmallVec;
 
 use crate::ffi::{self, Api, GstMessage};
 
+/// Bound both the text appsink and the session's recent cue history.
+pub(crate) const CUE_LIMIT: c_uint = 8;
+
 mod diagnostics;
 #[cfg(feature = "short-queue")]
 mod queue;
@@ -402,7 +405,7 @@ impl Pipeline {
                 (gobject.g_object_set)(
                     text_sink.0,
                     c"max-buffers".as_ptr(),
-                    8 as c_uint,
+                    CUE_LIMIT,
                     c"drop".as_ptr(),
                     1 as c_int,
                     ptr::null::<c_void>(),
@@ -746,30 +749,23 @@ impl Pipeline {
         }
     }
 
-    /// Applies a track choice. Turning text off is the session's part (it
-    /// stops showing cues); an audio track cannot be turned off.
-    pub fn select_track(&self, kind: TrackKind, index: Option<usize>) {
-        match (kind, index) {
-            (TrackKind::Audio, Some(index)) => self.set_audio_track(index),
-            (TrackKind::Text, Some(index)) => self.set_text_track(index),
-            _ => {}
+    /// Reject unavailable tracks before changing the session's display state.
+    pub fn select_track(&self, kind: TrackKind, index: usize) -> bool {
+        let (count, current) = match kind {
+            TrackKind::Audio => (c"n-audio", c"current-audio"),
+            TrackKind::Text if self.text_sink.is_some() => (c"n-text", c"current-text"),
+            _ => return false,
+        };
+        let Ok(index) = c_int::try_from(index) else {
+            return false;
+        };
+        if index >= self.int_property(count) {
+            return false;
         }
-    }
-
-    fn set_audio_track(&self, index: usize) {
-        if let Ok(index) = c_int::try_from(index)
-            && index < self.int_property(c"n-audio")
-        {
-            self.set_int_property(c"current-audio", index);
+        if index != self.int_property(current) {
+            self.set_int_property(current, index);
         }
-    }
-
-    fn set_text_track(&self, index: usize) {
-        if let Ok(index) = c_int::try_from(index)
-            && index < self.int_property(c"n-text")
-        {
-            self.set_int_property(c"current-text", index);
-        }
+        true
     }
 
     /// The size of the frames the sink gets (upright), with the pixel
