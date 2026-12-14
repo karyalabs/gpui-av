@@ -79,6 +79,23 @@ def memory(proc):
     return rollup(Path(f"/proc/{proc.pid}/smaps_rollup").read_text())
 
 
+def video_output(ipc, args):
+    details = dict(vo=ipc.get("current-vo"), hwdec=ipc.get("hwdec-current"))
+    if args.unmounted:
+        details["decoded_size"] = [ipc.get("video-params/w"), ipc.get("video-params/h")]
+        if details["decoded_size"] != [640, 360]:
+            raise RuntimeError(details)
+    else:
+        details["window"] = [ipc.get("osd-width"), ipc.get("osd-height")]
+        if details["window"] != [800, 530]:
+            raise RuntimeError(details)
+    if args.hwdec == "no" and details["hwdec"] != "no":
+        raise RuntimeError(f"unexpected decoder: {details}")
+    if details["vo"] != args.vo:
+        raise RuntimeError(details)
+    return details
+
+
 def sample(proc, ipc, args, started):
     audio = args.audio
     wait_for(lambda: not ipc.get("idle-active") and ipc.restarts > 0)
@@ -92,12 +109,7 @@ def sample(proc, ipc, args, started):
         if ipc.get("vid") not in (False, "no"):
             raise RuntimeError("video was enabled")
     else:
-        details.update(vo=ipc.get("current-vo"), hwdec=ipc.get("hwdec-current"),
-                       window=[ipc.get("osd-width"), ipc.get("osd-height")])
-        if args.hwdec == "no" and details["hwdec"] != "no":
-            raise RuntimeError(f"unexpected decoder: {details}")
-        if details["window"] != [800, 530] or details["vo"] != args.vo:
-            raise RuntimeError(details)
+        details.update(video_output(ipc, args))
     counters = [] if audio else ["frame-drop-count", "decoder-frame-drop-count"]
     before = {k: ipc.get(k) for k in counters}
     position = ipc.get("time-pos")
@@ -105,7 +117,7 @@ def sample(proc, ipc, args, started):
     start = time.monotonic()
     if args.threads:
         time.sleep(1)
-        details["thread_cpu"] = thread_cpu.sample(proc.pid)
+        details["thread_cpu"] = thread_cpu.sample(proc.pid, args.display)
         time.sleep(max(0, 10 - (time.monotonic() - start)))
     else:
         time.sleep(10)
@@ -183,6 +195,8 @@ def mpv(args):
             command.append("--ao=" + args.ao)
         if args.audio:
             command += ["--no-video", "--audio-display=no"]
+        elif args.unmounted:
+            command += ["--vo=null", "--hwdec=no", "--osc=no"]
         else:
             command += ["--geometry=800x530", "--no-keepaspect-window", "--osc=yes",
                         "--script-opts=osc-visibility=always", "--vo=" + args.vo,
@@ -208,14 +222,17 @@ def mpv(args):
 
 
 def gpui(args):
-    mode = "--audio" if args.audio else ("--lifecycle" if args.lifecycle else "--controls")
-    command = [args.lab.resolve(), CLIP, mode]
+    command = [args.lab.resolve(), CLIP]
+    if args.audio:
+        command.append("--audio")
+    elif not args.unmounted:
+        command.append("--lifecycle" if args.lifecycle else "--controls")
     env = dict(os.environ, GPUI_AV_MEMORY="1") if getattr(args, "memory", False) else None
     if getattr(args, "threads", False):
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env) as process:
             try:
                 time.sleep(4)
-                profile = thread_cpu.sample(process.pid)
+                profile = thread_cpu.sample(process.pid, args.display)
                 output, _ = process.communicate(timeout=33)
                 if process.returncode:
                     raise subprocess.CalledProcessError(process.returncode, command)
@@ -233,6 +250,9 @@ def gpui(args):
     if args.audio:
         if not row.get("audio"):
             raise RuntimeError("expected audio mode")
+    elif args.unmounted:
+        if row.get("audio") is not False or row.get("presented") != 0 or row.get("unmounted", 0) <= 0:
+            raise RuntimeError(f"expected active video without a view: {row}")
     elif row.get("presenter") != presenter or row.get("blank_bar") is not False:
         raise RuntimeError(f"expected stock controls: {row}")
     return row
@@ -240,27 +260,43 @@ def gpui(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("lab", type=Path, help="pacing binary or backend for --audio")
+    parser.add_argument("lab", type=Path, help="pacing binary or backend for --audio or --unmounted")
     parser.add_argument("--mpv", default="mpv")
-    parser.add_argument("--audio", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--audio", action="store_true")
+    modes.add_argument("--unmounted", action="store_true",
+                       help="compare windowless video with mpv software decode and null video output")
     parser.add_argument("--lifecycle", action="store_true", help="include startup, drift, idle, seek and teardown in GPUI video")
     parser.add_argument("--memory", action="store_true",
                         help="Linux smaps_rollup during playback and 500 ms after stop")
     parser.add_argument("--threads", action="store_true",
                         help="sample Linux thread CPU counters during eight seconds of playback")
+    parser.add_argument("--display-pid", type=int,
+                        help="include a dedicated display server in the Linux thread profile")
     parser.add_argument("--ao", default="auto")
-    parser.add_argument("--vo", default="gpu-next")
-    parser.add_argument("--hwdec", default="auto-safe")
+    parser.add_argument("--vo")
+    parser.add_argument("--hwdec")
     parser.add_argument("--software-vulkan", action="store_true")
     args = parser.parse_args()
+    if args.unmounted:
+        if any((args.vo, args.hwdec, args.lifecycle, args.software_vulkan, args.display_pid is not None)):
+            parser.error("--unmounted sets --vo=null --hwdec=no and requires the backend example")
+        args.vo, args.hwdec = "null", "no"
+    else:
+        args.vo, args.hwdec = args.vo or "gpu-next", args.hwdec or "auto-safe"
+    if args.display_pid is not None:
+        if args.display_pid <= 0 or args.audio:
+            parser.error("--display-pid requires a positive PID and video")
+        args.threads = True
     if args.threads and sys.platform != "linux":
         parser.error("--threads requires Linux /proc")
-    if args.memory and (sys.platform != "linux" or not (args.lifecycle or args.audio)):
-        parser.error("--memory requires Linux with --lifecycle or --audio")
+    if args.memory and (sys.platform != "linux" or not (args.lifecycle or args.audio or args.unmounted)):
+        parser.error("--memory requires Linux with --lifecycle, --audio or --unmounted")
     if args.audio and (args.lifecycle or args.software_vulkan):
         parser.error("use --audio alone with the backend example")
     if not CLIP.exists() or sha256(CLIP.read_bytes()).hexdigest() != DIGEST:
         parser.error("run scripts/fetch-real-clips.sh --sample")
+    args.display = thread_cpu.process(args.display_pid) if args.display_pid else None
     groups = {"mpv": [], "gpui": []}
     for run in [mpv, gpui, gpui, mpv] * 2:
         row = run(args)
@@ -276,6 +312,11 @@ def main():
     for name, rows in groups.items():
         medians = {key: statistics.median(row[key] for row in rows)
                    for key, value in rows[0].items() if type(value) in (int, float)}
+        if args.display:
+            medians["display_sample"] = {
+                key: statistics.median(row["thread_cpu"]["display_sample"][key] for row in rows)
+                for key in ("player_percent", "server_percent", "combined_percent")
+            }
         if args.memory:
             for phase in ("active_memory", "released_memory"):
                 medians[phase] = {
