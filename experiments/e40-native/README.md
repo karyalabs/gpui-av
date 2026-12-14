@@ -241,3 +241,28 @@ with 79 renderer drops. Neither hardware nor audio routes were matched.
 macOS mpv closed IPC. GPUI returned after 11.65 seconds with 283
 submissions and 29 losses across 312 picture intervals. Peak measured
 clock difference reached 1424 ms. Exclude this failed timing sample.
+
+## Native frame move verification
+
+[Windows job](https://github.com/karyalabs/gpui-av/actions/runs/49228075502/job/151445164575)
+and [macOS job](https://github.com/karyalabs/gpui-av/actions/runs/49228075502/job/151445164213)
+on 6ed1ba0. See [Windows](windows-move.jsonl) and
+[macOS](macos-move.jsonl) for all attempts. The [E47](../e47-frame-move/)
+ownership change affects Media Foundation images. AVFoundation already
+uses surfaces. Single hosted runs on different machines cannot establish
+speedups or hardware acceleration.
+
+On Windows the Media Foundation video path submitted 240/240 pictures
+with zero reported drops, 46.66% CPU and 82.63 MiB RSS. First picture
+2492 ms, paused CPU 0.78%, 20/20 exact seeks, p95 58.23 ms, released
+RSS 65.13 MiB. mpv gpu-next software decode reported 47 drops. Native
+audio-only again reported OutputUnavailable. WASAPI timed out. GStreamer
+fallback reached Playing after 7.49 s, with 1.09% active CPU and 55.21
+MiB RSS. No verified physical speaker output.
+
+On macOS mpv video closed IPC. AVFoundation submitted 515 pictures
+without reported drops across 515 intervals. The ten-second timer
+returned after 21.47 s. The start and end snapshot reads both took
+under 50 µs. Preserve this as a timing failure and investigate timer
+scheduling independently from frame delivery. AVFoundation audio-only
+used 1.48% CPU and 43.47 MiB RSS, with no video submissions.
