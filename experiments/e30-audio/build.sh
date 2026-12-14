@@ -19,10 +19,16 @@ for build in before after; do
         sed -i "/let playbin_ref = Object(playbin);/r $root/hook" "$tree/$src/pipeline.rs"
         sed -i '/^    fn await_player(/i\    include!("session/pcm.rs");' "$tree/$src/session.rs"
     fi
+    # Cargo can otherwise reuse the previous archive with the same package ID.
+    touch "$tree/$src/lib.rs"
     (cd "$tree" && cargo test --locked --no-run -p gpui-av-gstreamer \
         --message-format=json > "$root/build.jsonl")
     binary=$(python3 -c 'import json,sys
 print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="gpui_av_gstreamer"))' < "$root/build.jsonl")
     cp "$binary" "$root/$build"
 done
+if cmp -s "$root/before" "$root/after"; then
+    echo "Cargo reused the same test binary" >&2
+    exit 1
+fi
 echo "$root"

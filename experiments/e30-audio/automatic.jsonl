@@ -1,0 +1,9 @@
+{"trial": 1, "test": "alternate_tracks_survive_a_loop", "first": 1, "switch_ms": 0, "exit_code": 0, "critical": 0}
+{"trial": 1, "test": "switch_mixed_rates", "first": 1, "switch_ms": 1000, "exit_code": 0, "critical": 0}
+{"trial": 1, "test": "switch_mixed_rates", "first": 0, "switch_ms": 1000, "exit_code": 0, "critical": 0}
+{"trial": 2, "test": "alternate_tracks_survive_a_loop", "first": 1, "switch_ms": 0, "exit_code": 0, "critical": 0}
+{"trial": 2, "test": "switch_mixed_rates", "first": 1, "switch_ms": 1000, "exit_code": 0, "critical": 0}
+{"trial": 2, "test": "switch_mixed_rates", "first": 0, "switch_ms": 1000, "exit_code": 0, "critical": 0}
+{"trial": 3, "test": "alternate_tracks_survive_a_loop", "first": 1, "switch_ms": 0, "exit_code": 0, "critical": 0}
+{"trial": 3, "test": "switch_mixed_rates", "first": 1, "switch_ms": 1000, "exit_code": 0, "critical": 0}
+{"trial": 3, "test": "switch_mixed_rates", "first": 0, "switch_ms": 1000, "exit_code": 0, "critical": 0}
