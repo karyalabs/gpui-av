@@ -198,6 +198,51 @@ The fixture uses the Big Buck Bunny video credited above with a generated
 from Karya Labs’ gpui-av audio switching work ([MIT](../LICENSE)).
 The temporary files and sound server are removed after the run.
 
+## Picture and sound cues
+
+Use the 640×360 Big Buck Bunny sample credited above. This command
+requires FFmpeg with libx264. It takes the first 15 seconds, adds a
+square at the center and replaces the soundtrack with quiet tone bursts.
+The square turns white for 250 ms with each tone at 2, 4, …, 14 seconds.
+
+```sh
+ffmpeg -v error -nostdin -i 'clips/real/Big Buck Bunny.mp4' \
+  -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=15' \
+  -t 15 -map 0:v:0 -map 1:a \
+  -vf "drawbox=x=280:y=140:w=80:h=80:color=black:t=fill,drawbox=x=280:y=140:w=80:h=80:color=white:t=fill:enable='gte(t,2)*lt(mod(t,2),0.25)'" \
+  -af "asetnsamples=n=480,volume='if(gte(t,2)*lt(mod(t,2),0.25),1,0)':eval=frame" \
+  -c:v libx264 -preset fast -pix_fmt yuv420p -c:a aac sync.mp4
+"${CARGO_TARGET_DIR:-target}/debug/play" sync.mp4
+```
+
+Play once through, then repeat with a two-second pause about a second
+after the third cue. Expect seven pairs each time. Check for missing or
+doubled cues, a consistent delay, growing drift or a change after resume.
+Report when each issue occurs and which output leads.
+
+### Linux virtual output observations
+
+On Debian 13 with GStreamer 1.26.2 at `6e2df29`, the packaged stock GPUI
+example presented all seven pairs in each run. Positive values mean
+the virtual picture was observed after the sound monitor delivered audio.
+
+| Run | Picture minus audio in ms, in playback order |
+| --- | --- |
+| Continuous | 44, 15, 15, 16, 37, 68, 28 |
+| Two-second pause after cue 3 | 27, 42, 20, 47, 24, 30, 20 |
+
+A local probe used a monotonic clock for both observations. It read the
+center pixel of a 1024×640 Xvfb display every few milliseconds with
+XGetImage (all RGB channels above 220). A second thread read 5 ms blocks
+from the private PulseAudio monitor at 48 kHz (mono signed 16-bit,
+absolute peak above 500). Both ignored repeats within one second.
+Intervals between the last dark sample and first bright sample were
+3–6 ms. An earlier full-screen sampler saw a 185 ms offset with sampling
+gaps up to 243 ms. The smaller probe did not reproduce that offset.
+
+These are single runs. Capture buffering, software rendering and scheduling
+affect the observations. They cannot establish speaker or panel timing.
+
 ## Device checks
 
 Use a machine with a display and an active audio output for each desktop
@@ -206,7 +251,7 @@ result. Keep fallback results separate from native playback.
 
 1. Run the packaged `play` example with the sample above. Check the first
    visible picture, motion and sound. Click to pause and resume. Check
-   visible impacts against the corresponding sound before and after pause.
+   [picture and sound cues](#picture-and-sound-cues) before and after pause.
 2. Run `"$bin/listen" voice.wav`. Confirm sound plays without a window,
    ends at the expected time and stops immediately on exit. On Windows
    check the native path on a machine with Media Foundation and audio.
