@@ -266,3 +266,34 @@ returned after 21.47 s. The start and end snapshot reads both took
 under 50 µs. Preserve this as a timing failure and investigate timer
 scheduling independently from frame delivery. AVFoundation audio-only
 used 1.48% CPU and 43.47 MiB RSS, with no video submissions.
+
+## Separate timer completion from foreground resumption
+
+The hosted macOS overrun above happened between two fast snapshots.
+In `--probe-lifecycle`, let a GPUI background task observe completion
+of the ten-second timer and record elapsed nanoseconds there. On return
+to the foreground record the remaining wait. The first interval includes
+timer scheduling and background task dispatch. The second includes task
+completion and foreground scheduling. The extra task can itself affect
+scheduling. Ordinary lifecycle and benchmark modes await the original
+timer directly.
+
+Reject wall or media time outside 9.5 to 10.5 seconds independently.
+Retain both intervals and the failed attempt. The split should sum to
+the reported wall time. Never divide work from a late run by ten.
+
+For a separate macOS diagnostic with the same build and sample, run
+`python experiments/e40-native/probe.py --timing`. This runs four fresh
+processes in ABBA order, without and with a temporary GPUI App Nap
+guard. Each run uses the same mounted muted player and stops after
+the active interval. The guard spans the two snapshots and the wait.
+It never changes production playback, idle or seek policy. A request
+does not prove the OS would have throttled playback. On Linux this is
+a harness check only.
+
+Credit Zed Industries and GPUI contributors for
+[BackgroundExecutor](https://docs.rs/crate/gpui-pre/0.3.16/source/src/executor.rs)
+and the [Apple dispatcher](https://docs.rs/crate/gpui-pre-apple/0.3.16/source/src/dispatcher.rs)
+for the activity guard and timer. Verified both 0.3.16 manifests specify
+Apache-2.0. This probe calls those public APIs. No third-party source
+copied. Existing E13 and E40 media and reference credits apply.
