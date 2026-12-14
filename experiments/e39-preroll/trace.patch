@@ -1,0 +1,10 @@
+--- a/crates/gpui-av-gstreamer/src/pipeline.rs
++++ b/crates/gpui-av-gstreamer/src/pipeline.rs
+@@ -1418,6 +1418,7 @@
+             return ffi::GST_FLOW_OK;
+         }
+         let pts = (*buffer).pts;
++        eprintln!("PICTURE {preroll} {pts} mounts={}", shared.mounts.load(Ordering::Relaxed));
+         let picture = if shared.mounts.load(Ordering::Relaxed) == 0 {
+             Picture::Deferred(sample)
+         } else {

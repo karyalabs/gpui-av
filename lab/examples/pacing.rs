@@ -139,6 +139,7 @@ fn main() {
         });
         let panel_pixels =
             panel.is_some() && std::env::args().nth(4).as_deref() == Some("--pixels");
+        let resume = mode.as_deref() == Some("--resume");
         let bursts = mode.as_deref() == Some("--seek-bursts");
         let captions = mode.as_deref() == Some("--captions");
         // E29 pixel check only. Pair paused embedded captions with
@@ -149,8 +150,11 @@ fn main() {
             .map(|path| {
                 gpui_av::Subtitles::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
             });
-        let lifecycle =
-            panel.is_some() || captions || bursts || mode.as_deref() == Some("--lifecycle");
+        let lifecycle = resume
+            || panel.is_some()
+            || captions
+            || bursts
+            || mode.as_deref() == Some("--lifecycle");
         let profile = matches!(mode.as_deref(), Some("--profile" | "--profile-blank"));
         let controls = mode.as_deref() == Some("--profile")
             || lifecycle
@@ -421,6 +425,7 @@ fn main() {
                 let mut offsets = Vec::new();
                 let mut cpu_samples = Vec::new();
                 let mut seek_captions = Vec::new();
+                let mut resumes = Vec::new();
                 let before_seeks = player.read_with(cx, |p, _| p.stats());
                 for offset in [4, 12, 2, 10, 7, 1, 11, 5, 9, 3].repeat(2) {
                     let target = Duration::from_secs(offset);
@@ -467,6 +472,43 @@ fn main() {
                     }));
                     cx.background_executor().timer(ms(50)).await;
                     cpu_samples.push((metrics::cpu_time().unwrap() - cpu).as_secs_f64() * 1000.);
+                    if resume {
+                        // E39. Resume from the displayed preroll until at least
+                        // three newer pictures arrive. Preserve any late frames.
+                        let first = player.read_with(cx, |p, _| p.stats());
+                        assert_eq!(first.last_frame_pts, Some(target));
+                        let cpu = metrics::cpu_time().unwrap();
+                        let start = Instant::now();
+                        player.update(cx, |p, _| p.play());
+                        let mut first_ms = None;
+                        loop {
+                            let count = player.read_with(cx, |p, _| p.stats().frames_presented)
+                                - first.frames_presented;
+                            if count > 0 {
+                                first_ms
+                                    .get_or_insert_with(|| start.elapsed().as_secs_f64() * 1000.);
+                            }
+                            if count >= 3 {
+                                break;
+                            }
+                            assert!(start.elapsed() < ms(3000), "stalled after resume");
+                            cx.background_executor().timer(ms(5)).await;
+                        }
+                        player.update(cx, |p, _| p.pause());
+                        cx.background_executor().timer(ms(100)).await;
+                        let end = player.read_with(cx, |p, _| {
+                            assert_eq!(p.state(), &PlaybackState::Paused);
+                            p.stats()
+                        });
+                        resumes.push(json!({
+                            "start_ns": target.as_nanos(),
+                            "end_ns": end.last_frame_pts.unwrap().as_nanos(),
+                            "first_ms": first_ms,
+                            "cpu_ms": (metrics::cpu_time().unwrap() - cpu).as_secs_f64() * 1000.,
+                            "presented": end.frames_presented - first.frames_presented,
+                            "dropped": end.frames_dropped - first.frames_dropped,
+                        }));
+                    }
                     if captions {
                         seek_captions.push(player.read_with(cx, |p, _| {
                             assert_eq!(p.state(), &PlaybackState::Paused);
@@ -496,6 +538,11 @@ fn main() {
                     row["seek_captions"] = json!(seek_captions);
                 }
                 let after_seeks = player.read_with(cx, |p, _| p.stats());
+                if resume {
+                    row["resumes"] = json!(resumes);
+                    row["total_presented"] = json!(after_seeks.frames_presented);
+                    row["total_dropped"] = json!(after_seeks.frames_dropped);
+                }
                 row["seek_count_per_update"] = json!(if bursts { 6 } else { 1 });
                 row["seek_commands_ms"] = json!(commands);
                 row["seek_cpu_ms"] = json!(cpu_samples);
