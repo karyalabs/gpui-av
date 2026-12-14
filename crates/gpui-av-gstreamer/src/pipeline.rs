@@ -21,7 +21,7 @@ use crate::ffi::{self, Api, GstMessage};
 pub(crate) const CUE_LIMIT: c_uint = 8;
 
 mod diagnostics;
-#[cfg(feature = "short-queue")]
+#[cfg(any(target_os = "linux", feature = "short-queue"))]
 mod queue;
 #[cfg(all(target_os = "linux", feature = "deferred-stop"))]
 mod stop;
@@ -100,6 +100,7 @@ impl Frame {
 #[derive(Default)]
 pub(crate) struct Replacements {
     pub dropped: AtomicU64,
+    pub copy_failures: AtomicU64,
     pub unmounted: AtomicU64,
 }
 
@@ -303,6 +304,32 @@ struct SourceSetup {
     refused: AtomicBool,
 }
 
+pub(crate) enum VideoHint {
+    Mp4(gpui_av_remux::Mp4VideoInfo),
+    MatroskaAvc(u32, u32, Duration),
+}
+
+/// Runtime policy is per source. Cargo features can still enable each
+/// optimization independently for a whole application.
+pub(crate) fn compact_file(source: &gpui_av::Source) -> bool {
+    cfg!(target_os = "linux")
+        && source.prefers_low_memory()
+        && source.path().is_some()
+        && !source.is_audio_only()
+}
+
+impl VideoHint {
+    fn serial(&self) -> bool {
+        match self {
+            Self::Mp4(info) => small_avc(*info),
+            Self::MatroskaAvc(w, h, period) => {
+                (1..=720 * 576).contains(&(u64::from(*w) * u64::from(*h)))
+                    && *period >= Duration::from_nanos(33_333_333)
+            }
+        }
+    }
+}
+
 impl Pipeline {
     /// Builds the pipeline for `uri` without starting it. `headers` go
     /// with every HTTP request.
@@ -311,16 +338,24 @@ impl Pipeline {
     pub fn new(
         api: &'static Api,
         uri: &str,
-        headers: &[(String, String)],
+        source: &gpui_av::Source,
         proxy: Option<&gpui_av_remux::HlsProxy>,
-        video: Option<gpui_av_remux::Mp4VideoInfo>,
-        audio_only: bool,
+        hint: Option<VideoHint>,
         events: gpui_av::EventSink,
     ) -> Result<Self, Error> {
+        let audio_only = source.is_audio_only();
         let (uri, headers) = match proxy {
             Some(proxy) => (proxy.url(), &[][..]),
-            None => (uri, headers),
+            None => (uri, source.headers()),
         };
+        let serial_decode = hint.as_ref().is_some_and(VideoHint::serial);
+        let video = match hint {
+            Some(VideoHint::Mp4(info)) => Some(info),
+            _ => None,
+        };
+        // E53: Matroska only needs the decoder limit for the memory
+        // saving. Keep conversion, queue and color policy MP4-specific.
+        let serial = serial_decode && video.is_some();
         // GStreamer 1.24 loses the MP4 full-range flag. Preserve the
         // existing caps correction from the same metadata scan.
         let colour_override = video
@@ -370,12 +405,16 @@ impl Pipeline {
             if stats {
                 diagnostics::watch_decoders(api, playbin);
             }
-            let serial = video.is_some_and(small_avc);
-            #[cfg(feature = "short-queue")]
-            if serial && local && !audio_only {
+
+            #[cfg(any(target_os = "linux", feature = "short-queue"))]
+            if serial
+                && local
+                && !audio_only
+                && (cfg!(feature = "short-queue") || compact_file(source))
+            {
                 queue::watch(api, playbin);
             }
-            if serial {
+            if serial_decode {
                 (gobject.g_signal_connect_data)(
                     playbin,
                     c"element-setup".as_ptr(),
@@ -1595,7 +1634,10 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             Picture::Deferred(sample)
         } else {
             let Some(image) = sample.copy(shared) else {
-                shared.replacements.dropped.fetch_add(1, Ordering::Relaxed);
+                shared
+                    .replacements
+                    .copy_failures
+                    .fetch_add(1, Ordering::Relaxed);
                 return ffi::GST_FLOW_OK;
             };
             Picture::Ready(image)
@@ -1863,6 +1905,30 @@ mod tests {
             stock.split_once(" sync=").unwrap().1,
             planar.split_once(" sync=").unwrap().1
         );
+    }
+
+    #[test]
+    fn matroska_workers_require_small_frames_at_most_30_fps() {
+        let hint =
+            |w, h, period| VideoHint::MatroskaAvc(w, h, Duration::from_nanos(period)).serial();
+        assert!(hint(720, 576, 33_333_333));
+        assert!(!hint(640, 360, 16_666_667));
+        assert!(!hint(1920, 1080, 41_666_667));
+        assert!(!hint(u32::MAX, u32::MAX, 41_666_667));
+        assert!(!hint(0, 360, 41_666_667));
+    }
+
+    #[test]
+    fn compact_policy_only_applies_to_requested_local_video() {
+        use gpui_av::Source;
+        let ordinary = Source::file("clip.mp4");
+        let compact = ordinary.clone().prefer_low_memory();
+        assert_eq!(compact_file(&compact), cfg!(target_os = "linux"));
+        assert!(!compact_file(&ordinary));
+        assert!(!compact_file(&compact.audio_only()));
+        assert!(!compact_file(
+            &Source::url("https://example.org/a.mp4").prefer_low_memory()
+        ));
     }
 
     #[test]

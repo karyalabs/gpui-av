@@ -112,6 +112,14 @@ pub trait Backend: 'static {
         "unknown"
     }
 
+    /// Optional shared initialization to await before a fallback attempt.
+    /// [`crate::Fallback`] retains commands while this task runs and calls
+    /// [`Self::open`] once it finishes. Report initialization errors in
+    /// `open`. Direct callers can still invoke `open` without this hint.
+    fn prepare(&self, _cx: &mut App) -> Option<gpui::Task<()>> {
+        None
+    }
+
     /// Starts loading `source`. Runs on the main thread and must not block:
     /// loading goes on in the background and its progress arrives through
     /// `events`.
@@ -269,6 +277,42 @@ pub trait Session: 'static {
     fn paint(&mut self, placement: Placement, window: &mut Window, cx: &mut App);
 }
 
+/// Cumulative losses by observation point. A late picture can be
+/// discarded downstream of the stage that delayed it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FrameDrops {
+    /// Pictures skipped by the decoder.
+    pub decoder: u64,
+    /// Pictures skipped during orientation correction.
+    pub orientation: u64,
+    /// Pictures skipped during format conversion.
+    pub conversion: u64,
+    /// Late pictures discarded by the presentation sink.
+    pub sink: u64,
+    /// Samples that could not be mapped or copied into an image.
+    pub copy: u64,
+    /// Pending pictures superseded before the player consumed them.
+    /// Excludes replacements entirely within unmounted playback.
+    pub replaced: u64,
+}
+
+impl FrameDrops {
+    /// Sum of reported losses, saturated for consistency with [`Stats`].
+    pub fn total(self) -> u64 {
+        [
+            self.decoder,
+            self.orientation,
+            self.conversion,
+            self.sink,
+            self.copy,
+            self.replaced,
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add)
+    }
+}
+
 /// How well a session's picture keeps up, counted since it was opened.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -285,6 +329,9 @@ pub struct Stats {
     /// upstream video QoS reports for single-video streams. Some losses
     /// can go unreported. This is not a physical display counter.
     pub frames_dropped: u64,
+    /// Breakdown of `frames_dropped` when supported. Currently GStreamer
+    /// supplies this. Its upstream counters require a single video stream.
+    pub frame_drops: Option<FrameDrops>,
     /// Samples superseded while no picture was mounted. Excluded from
     /// `frames_dropped`. Zero for backends that do not track this.
     pub frames_unmounted: u64,
@@ -302,6 +349,7 @@ impl Stats {
             frames_presented,
             last_frame_pts: None,
             frames_dropped,
+            frame_drops: None,
             frames_unmounted: 0,
             max_drift: None,
         }

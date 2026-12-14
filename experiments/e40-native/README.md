@@ -266,3 +266,84 @@ returned after 21.47 s. The start and end snapshot reads both took
 under 50 µs. Preserve this as a timing failure and investigate timer
 scheduling independently from frame delivery. AVFoundation audio-only
 used 1.48% CPU and 43.47 MiB RSS, with no video submissions.
+
+## Separate timer completion from foreground resumption
+
+The hosted macOS overrun above happened between two fast snapshots.
+In `--probe-lifecycle`, let a GPUI background task observe completion
+of the ten-second timer and record elapsed nanoseconds there. On return
+to the foreground record the remaining wait. The first interval includes
+timer scheduling and background task dispatch. The second includes task
+completion and foreground scheduling. The extra task can itself affect
+scheduling. Ordinary lifecycle and benchmark modes await the original
+timer directly.
+
+Reject wall or media time outside 9.5 to 10.5 seconds independently.
+Retain both intervals and the failed attempt. The split should sum to
+the reported wall time. Never divide work from a late run by ten.
+
+For a separate macOS diagnostic with the same build and sample, run
+`python experiments/e40-native/probe.py --timing`. This runs four fresh
+processes in ABBA order, without and with a temporary GPUI App Nap
+guard. Each run uses the same mounted muted player and stops after
+the active interval. The guard spans the two snapshots and the wait.
+It never changes production playback, idle or seek policy. A request
+does not prove the OS would have throttled playback. On Linux this is
+a harness check only.
+
+Credit Zed Industries and GPUI contributors for
+[BackgroundExecutor](https://docs.rs/crate/gpui-pre/0.3.16/source/src/executor.rs)
+and the [Apple dispatcher](https://docs.rs/crate/gpui-pre-apple/0.3.16/source/src/dispatcher.rs)
+for the activity guard and timer. Verified both 0.3.16 manifests specify
+Apache-2.0. This probe calls those public APIs. No third-party source
+copied. Existing E13 and E40 media and reference credits apply.
+
+## Hosted timing results
+
+Run ee5dcd7, [macOS job](https://github.com/karyalabs/gpui-av/actions/runs/49233692132/job/151463357404)
+and [Windows job](https://github.com/karyalabs/gpui-av/actions/runs/49233692132/job/151463357100).
+The [macOS records](macos-timing.jsonl) and [Windows records](windows-timing.jsonl)
+include the failed attempts. All six GPUI video intervals passed both
+the wall and media clock checks. Both lifecycle runs delivered 20/20
+exact paused seeks. These hosted runs used different systems and
+unmatched audio routes. No cross-platform ranking or GPU inference.
+
+| Lifecycle | macOS arm64 AVFoundation | Windows AMD64 Media Foundation |
+| --- | ---: | ---: |
+| Wall seconds | 10.0061 | 10.0148 |
+| Background completion beyond 10 s, ms | 6.047 | 14.735 |
+| Foreground wait ms | 0.061 | 0.062 |
+| CPU % of one core | 14.43 | 20.75 |
+| Active RSS MiB | 62.98 | 83.95 |
+| Submitted / packet intervals | 239/240 | 240/240 |
+| Reported drops | 1 | 0 |
+| First picture ms | 1302 | 2499 |
+| Paused CPU % | 0.73 | 0.00 |
+| Seek p95 ms | 204.55 | 51.94 |
+| Released RSS MiB | 63.19 | 65.08 |
+
+The macOS lifecycle peak picture clock difference was 51.57 ms.
+Windows supplied no equivalent value. A zero CPU reading can reflect
+timer resolution. macOS mpv video lost its IPC connection. Windows
+mpv software decode with gpu-next used 348.28% CPU and 127.99 MiB
+with 22 renderer drops. Do not equate its counters with submissions.
+
+| Mac timing trial | Background late ms | Foreground wait ms | CPU % | RSS MiB | Pictures | Drops |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A, ordinary | 12.162 | 0.699 | 12.82 | 70.92 | 240 | 0 |
+| B, guard | 33.240 | 0.036 | 12.45 | 71.25 | 241 | 0 |
+| B, guard | 42.182 | 0.611 | 13.18 | 71.41 | 241 | 0 |
+| A, ordinary | 50.534 | 112.058 | 13.81 | 71.34 | 244 | 0 |
+
+The last sample was 162.59 ms late, with most of the wait after
+background observation. The previous multi-second delay did not
+recur. Two attempts per condition cannot isolate App Nap. Keep the
+production activity policy unchanged. Test on a physical Mac with
+known foreground and background conditions.
+
+AVFoundation audio used 1.24% CPU and 43.47 MiB, reaching Playing
+after 548 ms. Windows again reported OutputUnavailable after 2.51 s.
+mpv WASAPI timed out. The GStreamer fallback recorded StartupTimeout
+at 39.91 s. Earlier fallback successes did not repeat. A startup
+deadline checked on the foreground thread cannot bound synchronous
+work or delayed callbacks. Trace open and state transitions separately.

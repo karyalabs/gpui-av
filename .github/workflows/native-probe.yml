@@ -6,6 +6,7 @@ on:
       - ".github/workflows/native-probe.yml"
       - "experiments/e40-native/*.py"
       - "lab/examples/backend.rs"
+      - "lab/examples/pacing.rs"
       - "crates/gpui-av-mediafoundation/src/engine.rs"
       - "crates/gpui-av-avfoundation/src/macos/session.rs"
 
@@ -59,6 +60,16 @@ jobs:
             echo "### Incomplete playback probe" >> "$GITHUB_STEP_SUMMARY"
           }
           cat probe.jsonl
+      - name: Compare background and foreground timing on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          python experiments/e40-native/probe.py --timing > timing.jsonl || {
+            status=$?
+            if [[ "$status" != 3 ]]; then exit "$status"; fi
+            echo "::warning::Timing samples incomplete. Inspect timing.jsonl."
+          }
+          cat timing.jsonl
       - name: Trace Windows media engine events separately from measurements
         if: runner.os == 'Windows'
         shell: bash
@@ -92,4 +103,5 @@ jobs:
           path: |
             probe.jsonl
             audio.jsonl
+            timing.jsonl
           if-no-files-found: ignore

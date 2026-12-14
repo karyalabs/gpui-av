@@ -661,3 +661,17 @@ fn closing_releases_the_mount_even_when_the_stage_stays_visible(cx: &mut TestApp
     assert_eq!(log.borrow().mounted, (1, 1));
     assert_eq!(log.borrow().sessions_dropped, 1);
 }
+
+#[test]
+fn drop_details_are_optional_and_saturate() {
+    let mut stats = Stats::new(120, 2);
+    assert_eq!(stats.frame_drops, None);
+    let mut drops = gpui_av::FrameDrops::default();
+    drops.copy = 1;
+    drops.replaced = 1;
+    assert_eq!(drops.total(), stats.frames_dropped);
+    stats.frame_drops = Some(drops);
+    drops.decoder = u64::MAX;
+    assert_eq!(drops.total(), u64::MAX);
+    assert_eq!(stats.frame_drops.unwrap().total(), 2);
+}

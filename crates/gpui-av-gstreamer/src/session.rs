@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Corners, SharedString, Task, Window};
 use gpui_av::{
-    Error, ErrorKind, EventSink, MediaInfo, Placement, PlaybackState, Rotation, Session, Stats,
-    TrackKind,
+    Error, ErrorKind, EventSink, FrameDrops, MediaInfo, Placement, PlaybackState, Rotation,
+    Session, Stats, TrackKind,
 };
 
 use crate::ffi;
@@ -19,7 +19,7 @@ use crate::pipeline::{CUE_LIMIT, Event, Pipeline, VideoStage};
 #[derive(Default)]
 struct VideoDrops {
     seen: [u64; 4],
-    total: u64,
+    counts: FrameDrops,
 }
 
 impl VideoDrops {
@@ -27,7 +27,13 @@ impl VideoDrops {
         let previous = &mut self.seen[stage as usize];
         // A counter may restart if an element is replaced.
         let delta = dropped.checked_sub(*previous).unwrap_or(dropped);
-        self.total = self.total.saturating_add(delta);
+        let count = match stage {
+            VideoStage::Decoder => &mut self.counts.decoder,
+            VideoStage::Flip => &mut self.counts.orientation,
+            VideoStage::Convert => &mut self.counts.conversion,
+            VideoStage::Sink => &mut self.counts.sink,
+        };
+        *count = count.saturating_add(delta);
         *previous = dropped;
     }
 
@@ -592,7 +598,7 @@ impl Inner {
             self.pipeline
                 .shared
                 .replacements
-                .dropped
+                .copy_failures
                 .fetch_add(1, Ordering::Relaxed);
             return;
         };
@@ -854,13 +860,11 @@ impl Session for GstSession {
     fn stats(&self) -> Stats {
         let inner = self.inner.borrow();
         let counts = &inner.pipeline.shared.replacements;
-        let mut stats = Stats::new(
-            inner.presented,
-            counts
-                .dropped
-                .load(Ordering::Relaxed)
-                .saturating_add(inner.video_drops.total),
-        );
+        let mut drops = inner.video_drops.counts;
+        drops.copy = counts.copy_failures.load(Ordering::Relaxed);
+        drops.replaced = counts.dropped.load(Ordering::Relaxed);
+        let mut stats = Stats::new(inner.presented, drops.total());
+        stats.frame_drops = Some(drops);
         stats.last_frame_pts = inner.shown_pts;
         stats.frames_unmounted = counts.unmounted.load(Ordering::Relaxed);
         match inner.max_drift {
@@ -975,14 +979,18 @@ mod tests {
         for (stage, count) in [(Sink, 1), (Flip, 1), (Flip, 3), (Decoder, 20), (Sink, 1)] {
             drops.record(stage, count);
         }
-        assert_eq!(drops.total, 24);
+        assert_eq!(drops.counts.total(), 24);
         drops.record(Convert, 2);
         drops.record(Decoder, 1);
-        assert_eq!(drops.total, 27);
+        assert_eq!(drops.counts.total(), 27);
         drops.flushed();
         drops.record(Sink, 1);
         drops.record(Flip, 4);
-        assert_eq!(drops.total, 32);
+        assert_eq!(drops.counts.total(), 32);
+        assert_eq!(drops.counts.decoder, 21);
+        assert_eq!(drops.counts.orientation, 7);
+        assert_eq!(drops.counts.conversion, 2);
+        assert_eq!(drops.counts.sink, 2);
     }
 
     #[test]
@@ -1092,7 +1100,7 @@ mod tests {
             ) -> Result<Box<dyn Session>, Error> {
                 let api = ffi::api().unwrap();
                 let uri = crate::native::file_uri(api, source.path().unwrap())?;
-                let pipeline = Pipeline::new(api, &uri, &[], None, None, false, events.clone())?;
+                let pipeline = Pipeline::new(api, &uri, &source, None, None, events.clone())?;
                 let session = GstSession::new(pipeline, None, events, cx);
                 self.0.replace(Rc::downgrade(&session.inner));
                 Ok(Box::new(session))

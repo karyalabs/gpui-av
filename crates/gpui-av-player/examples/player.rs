@@ -5,11 +5,16 @@ use gpui_av_player::PlayerView;
 
 fn main() {
     let target = std::env::args().nth(1).expect("pass a file or URL");
-    let overlay = std::env::args().nth(2).as_deref() == Some("--overlay");
+    let overlay = std::env::args().skip(2).any(|arg| arg == "--overlay");
     let source = if target.starts_with("https://") || target.starts_with("http://") {
         Source::url(target)
     } else {
         Source::file(target)
+    };
+    let source = if std::env::args().skip(2).any(|arg| arg == "--low-memory") {
+        source.prefer_low_memory()
+    } else {
+        source
     };
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_av_platform::init(cx);

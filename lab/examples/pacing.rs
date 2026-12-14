@@ -152,11 +152,14 @@ fn main() {
             });
         // E40 reads these rows even if the process fails during a later phase.
         let probe = mode.as_deref() == Some("--probe-lifecycle");
+        let timing = mode.as_deref() == Some("--probe-timing");
+        let guard = timing && std::env::args_os().nth(3).as_deref() == Some(std::ffi::OsStr::new("--guard"));
         let with_sound = mode.as_deref() == Some("--lifecycle-with-sound");
         let boundary_stall = mode.as_deref() == Some("--boundary-stall");
         let lifecycle = with_sound
             || boundary_stall
             || probe
+            || timing
             || resume
             || panel.is_some()
             || captions
@@ -302,6 +305,8 @@ fn main() {
                 std::thread::sleep(Duration::from_millis(180));
                 (stats, clock)
             });
+            // E40 only. Scope the activity to this diagnostic sample.
+            let activity = guard.then(|| cx.background_executor().prevent_app_nap("Measure video playback timing"));
             let read_start = Instant::now();
             let (renders, start, position, backend) = view.read_with(cx, snapshot);
             let start_read = read_start.elapsed();
@@ -312,17 +317,34 @@ fn main() {
             let server_start = server_cpu();
             let cpu = metrics::cpu_time().expect("process CPU time");
             let wall = Instant::now();
-            cx.background_executor()
-                .timer(Duration::from_secs(10))
-                .await;
-            let elapsed = wall.elapsed().as_secs_f64();
+            let timer = cx.background_executor().timer(Duration::from_secs(10));
+            // E55 blocks only foreground dispatch. Decoder and audio run
+            // normally, unlike suspending the entire process.
+            let stall = with_sound && std::env::var_os("GPUI_AV_STALL_FOREGROUND").is_some();
+            if stall {
+                cx.background_executor().timer(Duration::from_secs(4)).await;
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            let observed = if probe || timing {
+                Some(cx.background_executor().spawn(async move {
+                    timer.await;
+                    wall.elapsed()
+                }).await)
+            } else {
+                timer.await;
+                None
+            };
+            let interval = wall.elapsed();
             let cpu = metrics::cpu_time().unwrap() - cpu;
+            let timer_sample = observed.map(|wake| (wake, interval.saturating_sub(wake)));
+            let elapsed = interval.as_secs_f64();
             let server_percent = server_cpu()
                 .zip(server_start)
                 .map(|(end, start)| (end - start) * 100. / elapsed);
             let read_end = Instant::now();
             let (end_renders, end, end_position, _) = view.read_with(cx, snapshot);
             let end_read = read_end.elapsed();
+            drop(activity);
             let shown = end.frames_presented - start.frames_presented;
             assert!(shown > 0 && end_position > position, "playback stalled");
             let mut row = json!({
@@ -348,6 +370,34 @@ fn main() {
                 "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),
             });
+            if stall {
+                row["foreground_stall_ms"] = json!(250);
+            }
+            if let (Some(a), Some(b)) = (start.frame_drops, end.frame_drops) {
+                assert_eq!(start.frames_dropped, a.total());
+                assert_eq!(end.frames_dropped, b.total());
+                row["frame_drops"] = json!({
+                    "decoder": b.decoder - a.decoder,
+                    "orientation": b.orientation - a.orientation,
+                    "conversion": b.conversion - a.conversion,
+                    "sink": b.sink - a.sink,
+                    "copy": b.copy - a.copy,
+                    "replaced": b.replaced - a.replaced,
+                });
+            }
+            if let Some((wake, dispatch)) = timer_sample {
+                row["timer"] = json!({
+                    "background_ns": wake.as_nanos(),
+                    "foreground_wait_ns": dispatch.as_nanos(),
+                    "guard_requested": guard,
+                });
+            }
+            if timing {
+                row["first_picture_ms"] = json!(first_picture_ms);
+                println!("{row}");
+                cx.update(|cx| cx.quit());
+                return;
+            }
             if let Some((prior, clock)) = boundary {
                 row["boundary"] = json!({
                     "prior_clock_ns": clock.as_nanos(),

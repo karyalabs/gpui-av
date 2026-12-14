@@ -30,6 +30,7 @@ pub enum Location {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Source {
     audio_only: bool,
+    low_memory: bool,
     location: Location,
     headers: Vec<(String, String)>,
 }
@@ -41,6 +42,7 @@ impl Source {
             location: Location::File(path.into()),
             headers: Vec::new(),
             audio_only: false,
+            low_memory: false,
         }
     }
 
@@ -50,6 +52,7 @@ impl Source {
             location: Location::Url(url.into()),
             headers: Vec::new(),
             audio_only: false,
+            low_memory: false,
         }
     }
 
@@ -62,6 +65,28 @@ impl Source {
     /// Whether the host requested only the audio tracks.
     pub fn is_audio_only(&self) -> bool {
         self.audio_only
+    }
+
+    /// Prefer less video buffering when supported. This can reduce memory
+    /// at the cost of scheduling slack. Backends may ignore the hint.
+    ///
+    /// On Linux, GStreamer can shorten the decoded queue for small local
+    /// H.264 MP4s or use fewer decoder workers for eligible H.264 MKVs.
+    /// This leaves audio-only sessions and network buffering unchanged.
+    ///
+    /// ```
+    /// use gpui_av::Source;
+    /// let clip = Source::file("attachment.mp4").prefer_low_memory();
+    /// assert!(clip.prefers_low_memory());
+    /// ```
+    pub fn prefer_low_memory(mut self) -> Self {
+        self.low_memory = true;
+        self
+    }
+
+    /// Whether reduced video memory use was requested for this source.
+    pub fn prefers_low_memory(&self) -> bool {
+        self.low_memory
     }
 
     /// Adds a request header, for example `Authorization`. Setting a name
@@ -120,6 +145,18 @@ impl fmt::Debug for Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_preference_is_per_source_and_preserves_other_options() {
+        let source = Source::url("https://example.test/movie").header("X-Test", "value");
+        let compact = source.clone().prefer_low_memory().audio_only();
+        assert!(!source.prefers_low_memory());
+        assert!(compact.prefers_low_memory());
+        assert!(compact.is_audio_only());
+        assert_eq!(compact.headers(), source.headers());
+        assert_eq!(compact.location(), source.location());
+        assert_ne!(source.clone().prefer_low_memory(), source);
+    }
 
     #[test]
     fn a_header_set_twice_keeps_the_last_value() {

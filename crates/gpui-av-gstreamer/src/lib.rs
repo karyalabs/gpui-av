@@ -21,6 +21,16 @@
 //! Resuming flushes that request immediately. Playing and network seeks
 //! continue to dispatch immediately.
 //!
+//! On Linux, [`gpui_av::Source::prefer_low_memory`] requests the
+//! `short-queue` and `mkv-workers` policies for one source, without
+//! changing conversion or requiring either Cargo feature.
+//!
+//! The experimental `mkv-workers` feature extends the local SD AVC MP4
+//! worker limit to Matroska with one video track and a declared frame
+//! period of at least 33,333,333 ns in the first 8 KiB. For Matroska
+//! it limits avdec_h264 to one worker and leaves conversion automatic.
+//! The optional planar and short-queue optimizations remain MP4-only.
+//!
 //! The experimental `planar` Cargo feature lets 64-bit Linux sessions
 //! negotiate progressive 8-bit I420 for small local AVC files and defer
 //! conversion until a display image is needed. The default remains BGRA.
@@ -67,13 +77,14 @@ pub use native::GStreamerBackend;
 #[cfg(not(target_family = "wasm"))]
 mod native {
     use std::ffi::{CString, c_void};
+    use std::io::{BufRead, Seek};
     use std::path::Path;
 
     use gpui::App;
     use gpui_av::{Backend, Error, ErrorKind, EventSink, Location, Session, Source};
 
     use crate::ffi::{self, Api};
-    use crate::pipeline::Pipeline;
+    use crate::pipeline::{Pipeline, VideoHint};
     use crate::session::GstSession;
     use crate::soup::SoupFetch;
     use gpui_av_remux::HlsProxy;
@@ -99,19 +110,26 @@ mod native {
             Self
         }
 
-        fn warm_up() {
-            static STARTED: std::sync::Once = std::sync::Once::new();
-            STARTED.call_once(|| {
+        fn warm_up() -> &'static async_channel::Receiver<()> {
+            // Closing the channel wakes every pending player, including
+            // players registered between the check and the first poll.
+            static LOADER: std::sync::OnceLock<async_channel::Receiver<()>> =
+                std::sync::OnceLock::new();
+            LOADER.get_or_init(|| {
+                let (done, waiting) = async_channel::bounded(1);
                 let spawned = std::thread::Builder::new()
                     .name("gstreamer-load".into())
-                    // Whether it loaded is for `open` to report.
-                    .spawn(|| ffi::api().is_ok());
+                    .spawn(move || {
+                        let _ = ffi::api();
+                        drop(done);
+                    });
                 if let Err(error) = spawned {
                     eprintln!(
                         "gpui-av-gstreamer: could not load GStreamer in the background: {error}"
                     );
                 }
-            });
+                waiting
+            })
         }
 
         /// Whether GStreamer 1.x is installed and starts. Loads it on the
@@ -135,12 +153,27 @@ mod native {
             "image"
         }
 
+        fn prepare(&self, cx: &mut App) -> Option<gpui::Task<()>> {
+            let waiting = Self::warm_up();
+            (!waiting.is_closed()).then(|| {
+                cx.spawn(async move |_| {
+                    let _ = waiting.recv().await;
+                })
+            })
+        }
+
         fn open(
             &self,
             source: Source,
             events: EventSink,
             cx: &mut App,
         ) -> Result<Box<dyn Session>, Error> {
+            // Direct users can bypass gpui-av-platform's fallback chain.
+            // Reuse its delayed open and command replay only on a cold start.
+            if !Self::warm_up().is_closed() {
+                let backend: std::rc::Rc<dyn Backend> = std::rc::Rc::new(*self);
+                return gpui_av::Fallback::new([backend]).open(source, events, cx);
+            }
             let api = ffi::api().map_err(|error| Error::new(ErrorKind::Unsupported, error))?;
             let uri = match source.location() {
                 Location::File(path) => file_uri(api, path)?,
@@ -174,19 +207,19 @@ mod native {
                 .filter(|_| !source.is_audio_only())
                 .and_then(|path| {
                     let file = std::fs::File::open(path).ok()?;
-                    gpui_av_remux::mp4_video_info(&mut std::io::BufReader::new(file))
-                        .ok()
-                        .flatten()
+                    let mut reader = std::io::BufReader::new(file);
+                    if let Ok(Some(info)) = gpui_av_remux::mp4_video_info(&mut reader) {
+                        return Some(VideoHint::Mp4(info));
+                    }
+                    if !cfg!(feature = "mkv-workers") && !crate::pipeline::compact_file(&source) {
+                        return None;
+                    }
+                    reader.rewind().ok()?;
+                    let (w, h, period) =
+                        gpui_av_remux::matroska_avc_geometry(reader.fill_buf().ok()?)?;
+                    Some(VideoHint::MatroskaAvc(w, h, period))
                 });
-            let pipeline = Pipeline::new(
-                api,
-                &uri,
-                source.headers(),
-                proxy.as_ref(),
-                info,
-                source.is_audio_only(),
-                events.clone(),
-            )?;
+            let pipeline = Pipeline::new(api, &uri, &source, proxy.as_ref(), info, events.clone())?;
             Ok(Box::new(GstSession::new(pipeline, proxy, events, cx)))
         }
     }

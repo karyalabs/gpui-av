@@ -1,0 +1,86 @@
+mp4.jsonl
+pair 1 matched
+pair 2 matched
+pair 3 matched
+pair 4 matched
+4 matched pairs
+cpu_percent 38.568 37.863 paired change -0.705 lower 2
+rss_mib 166.037 167.225 paired change 1.188 lower 1
+first_picture_ms 506.78 412.618 paired change -98.911 lower 3
+paused_cpu_percent 0.617 0.483 paired change -0.052 lower 3
+seek_p95_ms 93.777 89.099 paired change -2.031 lower 3
+max_drift_ms 39.66 62.818 paired change 25.475 lower 1
+after_drop_mib 161.488 162.252 paired change 0.783 lower 1
+before submitted 953 dropped 7 inexact seeks 0 peak sample change 0
+after submitted 939 dropped 21 inexact seeks 0 peak sample change 1
+repeat.jsonl
+pair 1 matched
+pair 2 matched
+pair 3 matched
+pair 4 matched
+4 matched pairs
+cpu_percent 33.426 35.108 paired change 1.799 lower 1
+rss_mib 166.012 167.088 paired change 1.076 lower 0
+first_picture_ms 461.602 477.862 paired change 29.657 lower 2
+paused_cpu_percent 0.587 0.468 paired change -0.091 lower 2
+seek_p95_ms 79.411 62.741 paired change -13.486 lower 4
+max_drift_ms 33.568 48.574 paired change 15.005 lower 2
+after_drop_mib 161.275 162.473 paired change 1.086 lower 0
+before submitted 955 dropped 5 inexact seeks 0 peak sample change 0
+after submitted 947 dropped 13 inexact seeks 0 peak sample change 0
+third.jsonl
+pair 1 matched
+pair 2 matched
+pair 3 matched
+pair 4 matched
+4 matched pairs
+cpu_percent 34.805 33.083 paired change -1.726 lower 3
+rss_mib 166.6 166.611 paired change -0.193 lower 2
+first_picture_ms 414.994 343.639 paired change -102.109 lower 3
+paused_cpu_percent 0.941 0.618 paired change -0.452 lower 4
+seek_p95_ms 60.985 56.478 paired change -5.617 lower 3
+max_drift_ms 87.336 28.853 paired change -60.187 lower 3
+after_drop_mib 162.066 161.934 paired change -0.133 lower 3
+before submitted 953 dropped 7 inexact seeks 0 peak sample change 0
+after submitted 958 dropped 2 inexact seeks 0 peak sample change 0
+clean.jsonl
+pair 1 matched
+pair 2 matched
+pair 3 matched
+pair 4 matched
+4 matched pairs
+cpu_percent 34.488 33.213 paired change -2.124 lower 2
+rss_mib 167.121 166.146 paired change -0.975 lower 3
+first_picture_ms 420.363 532.228 paired change 87.824 lower 1
+paused_cpu_percent 0.616 0.612 paired change 0.07 lower 2
+seek_p95_ms 57.56 65.054 paired change 4.623 lower 0
+max_drift_ms 50.33 34.141 paired change -16.188 lower 2
+after_drop_mib 162.053 162.523 paired change 0.51 lower 2
+before submitted 955 dropped 5 inexact seeks 0 peak sample change 1
+after submitted 946 dropped 14 inexact seeks 0 peak sample change 0
+again.jsonl
+pair 1 matched
+pair 2 matched
+pair 3 matched
+pair 4 matched
+4 matched pairs
+cpu_percent 37.195 37.427 paired change 1.188 lower 1
+rss_mib 166.617 166.467 paired change -0.01 lower 2
+first_picture_ms 442.243 423.788 paired change -24.029 lower 3
+paused_cpu_percent 0.542 0.476 paired change -0.099 lower 3
+seek_p95_ms 73.862 61.444 paired change -10.036 lower 3
+max_drift_ms 60.292 43.946 paired change -22.104 lower 3
+after_drop_mib 161.766 161.693 paired change 0.311 lower 2
+before submitted 957 dropped 3 inexact seeks 0 peak sample change 0
+after submitted 954 dropped 6 inexact seeks 0 peak sample change 1
+pooled
+20 matched pairs
+cpu_percent 36.181 34.784 paired change 0.386 lower 9
+rss_mib 166.471 166.801 paired change 0.416 lower 8
+first_picture_ms 446.808 412.618 paired change -54.061 lower 12
+paused_cpu_percent 0.649 0.503 paired change -0.1 lower 14
+seek_p95_ms 66.231 61.811 paired change -3.022 lower 13
+max_drift_ms 49.202 40.514 paired change -4.335 lower 11
+after_drop_mib 161.586 162.398 paired change 0.824 lower 8
+before submitted 4773 dropped 27 inexact seeks 0 peak sample change 1
+after submitted 4744 dropped 56 inexact seeks 0 peak sample change 1

@@ -3,6 +3,7 @@
 //! for the clusters asked for.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::time::Duration;
 
 use crate::RemuxError;
 
@@ -569,6 +570,62 @@ fn read_seek_head<R: Read + Seek>(
     })
 }
 
+/// Coded dimensions and default frame period of a single AVC video
+/// track in a buffered Matroska prefix. This is a scheduling hint only.
+/// Ignore missing or incomplete metadata and never follow file offsets
+/// outside the first 8 KiB to find a distant Tracks element.
+pub fn matroska_avc_geometry(prefix: &[u8]) -> Option<(u32, u32, Duration)> {
+    let prefix = &prefix[..prefix.len().min(8192)];
+    let mut reader = Ebml::new(std::io::Cursor::new(prefix)).ok()?;
+    let (element, size) = reader.header().ok()?;
+    if element != id::EBML || size == UNKNOWN {
+        return None;
+    }
+    reader.skip(size).ok()?;
+    let (element, size) = reader.header().ok()?;
+    if element != id::SEGMENT {
+        return None;
+    }
+    let end = reader
+        .position()
+        .saturating_add(size)
+        .min(prefix.len() as u64);
+    loop {
+        let (element, size) = reader.header().ok()?;
+        if element == id::CLUSTER || reader.position().checked_add(size)? > end {
+            return None;
+        }
+        if element == id::TRACKS {
+            break read_avc_geometry(&mut reader, size).ok().flatten();
+        }
+        reader.skip(size).ok()?;
+    }
+}
+
+fn read_avc_geometry<R: Read + Seek>(
+    reader: &mut Ebml<R>,
+    size: u64,
+) -> Result<Option<(u32, u32, Duration)>, RemuxError> {
+    let mut video = None;
+    reader.children(size, |reader, element, size| {
+        if element == id::TRACK_ENTRY {
+            let track = read_track(reader, size)?;
+            if track.kind == Kind::Video && video.replace(track).is_some() {
+                return Err(RemuxError::invalid("ambiguous video geometry"));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(video.and_then(|track| {
+        let period = Duration::from_nanos(track.default_duration?);
+        (track.enabled
+            && track.codec_id == "V_MPEG4/ISO/AVC"
+            && track.pixel_width != 0
+            && track.pixel_height != 0)
+            .then_some((track.pixel_width, track.pixel_height, period))
+    }))
+}
+
 fn read_track<R: Read + Seek>(ebml: &mut Ebml<R>, size: u64) -> Result<Track, RemuxError> {
     let mut track = Track::new();
     let mut language_bcp47 = None;
@@ -625,8 +682,12 @@ fn read_video<R: Read + Seek>(
     let mut display_unit = 0;
     ebml.children(size, |ebml, element, size| {
         match element {
-            id::PIXEL_WIDTH => track.pixel_width = ebml.uint(size)? as u32,
-            id::PIXEL_HEIGHT => track.pixel_height = ebml.uint(size)? as u32,
+            id::PIXEL_WIDTH => {
+                track.pixel_width = u32::try_from(ebml.uint(size)?).unwrap_or_default()
+            }
+            id::PIXEL_HEIGHT => {
+                track.pixel_height = u32::try_from(ebml.uint(size)?).unwrap_or_default()
+            }
             id::DISPLAY_WIDTH => track.display_width = Some(ebml.uint(size)? as u32),
             id::DISPLAY_HEIGHT => track.display_height = Some(ebml.uint(size)? as u32),
             id::DISPLAY_UNIT => display_unit = ebml.uint(size)?,
@@ -993,7 +1054,57 @@ fn lace(flags: u8, payload: &[u8]) -> Result<Vec<&[u8]>, RemuxError> {
 
 #[cfg(test)]
 mod tests {
-    use super::lace;
+    use super::{lace, matroska_avc_geometry};
+    use std::time::Duration;
+
+    fn prefix(count: u8) -> Vec<u8> {
+        // Unknown-length segment with an audio track and zero or more AVC tracks.
+        let video = b"\x83\x81\x01\x86\x8fV_MPEG4/ISO/AVC\x23\xe3\x83\x84\x02\x62\x5a\x00\xe0\x88\xb0\x82\x02\x80\xba\x82\x01\x68";
+        let mut bytes = b"\x1a\x45\xdf\xa3\x80\x18\x53\x80\x67\xff\x16\x54\xae\x6b".to_vec();
+        bytes.push(0x80 + 5 + count * (2 + video.len() as u8));
+        bytes.extend(b"\xae\x83\x83\x81\x02");
+        for _ in 0..count {
+            bytes.extend([0xae, 0x80 + video.len() as u8]);
+            bytes.extend(video);
+        }
+        bytes
+    }
+
+    #[test]
+    fn avc_hint_requires_one_complete_video_description() {
+        let bytes = prefix(1);
+        assert_eq!(
+            matroska_avc_geometry(&bytes),
+            Some((640, 360, Duration::from_millis(40)))
+        );
+        for end in 0..bytes.len() {
+            assert_eq!(matroska_avc_geometry(&bytes[..end]), None);
+        }
+        assert_eq!(matroska_avc_geometry(&prefix(0)), None);
+        assert_eq!(matroska_avc_geometry(&prefix(2)), None);
+        let mut short_segment = bytes.clone();
+        short_segment[9] = 0x81;
+        assert_eq!(matroska_avc_geometry(&short_segment), None);
+        for field in [
+            b"AVC".as_slice(),
+            b"\x02\x62\x5a\x00",
+            b"\x02\x80",
+            b"\x01\x68",
+        ] {
+            let mut invalid = bytes.clone();
+            let start = bytes.windows(field.len()).position(|x| x == field).unwrap();
+            invalid[start..start + field.len()].fill(0);
+            assert_eq!(matroska_avc_geometry(&invalid), None);
+        }
+    }
+
+    #[test]
+    fn avc_hint_ignores_tracks_outside_the_prefix() {
+        let mut bytes = prefix(1);
+        // Void with a body of 8192 bytes before Tracks.
+        bytes.splice(10..10, [0xec, 0x60, 0x00].into_iter().chain([0; 8192]));
+        assert_eq!(matroska_avc_geometry(&bytes), None);
+    }
 
     #[test]
     fn xiph_lacing_splits_by_runs_of_255() {

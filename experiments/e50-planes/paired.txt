@@ -1,0 +1,16 @@
+gpui-av-gstreamer: negotiated appsink-bgra format=BGRA caps=memory:SystemMemory
+gpui-av-gstreamer: 331 frames copied at 1.35 ms each; 313 drawn, 0.81 ms each in paint_image
+gpui-av-gstreamer: negotiated appsink-i420-or-bgra format=I420 caps=memory:SystemMemory
+gpui-av-gstreamer: 333 frames copied at 0.77 ms each; 333 drawn, 0.24 ms each in paint_image
+gpui-av-gstreamer: negotiated appsink-i420-or-bgra format=I420 caps=memory:SystemMemory
+gpui-av-gstreamer: 333 frames copied at 0.70 ms each; 330 drawn, 0.16 ms each in paint_image
+gpui-av-gstreamer: negotiated appsink-bgra format=BGRA caps=memory:SystemMemory
+gpui-av-gstreamer: 334 frames copied at 0.30 ms each; 331 drawn, 0.18 ms each in paint_image
+gpui-av-gstreamer: negotiated appsink-bgra format=BGRA caps=memory:SystemMemory
+gpui-av-gstreamer: 334 frames copied at 0.59 ms each; 328 drawn, 0.44 ms each in paint_image
+gpui-av-gstreamer: negotiated appsink-i420-or-bgra format=I420 caps=memory:SystemMemory
+gpui-av-gstreamer: 334 frames copied at 0.38 ms each; 333 drawn, 0.16 ms each in paint_image
+gpui-av-gstreamer: negotiated appsink-i420-or-bgra format=I420 caps=memory:SystemMemory
+gpui-av-gstreamer: 334 frames copied at 0.44 ms each; 332 drawn, 0.18 ms each in paint_image
+gpui-av-gstreamer: negotiated appsink-bgra format=BGRA caps=memory:SystemMemory
+gpui-av-gstreamer: 334 frames copied at 0.19 ms each; 333 drawn, 0.18 ms each in paint_image

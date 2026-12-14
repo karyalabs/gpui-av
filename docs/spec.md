@@ -263,8 +263,28 @@ Work in this order. Close an item with linked measurements or tests.
    sustained playback. Run E40 on native session and engine changes.
    [Windows](../experiments/e40-native/#native-frame-move-verification)
    delivered 240/240 pictures and 20/20 exact seeks. The macOS video
-   timer overran to 21.47 s despite no reported drops. Separate timer
-   wakeup from delivery to the foreground in the next probe.
+   timer overran to 21.47 s despite no reported drops. The E40 probe now
+   measures background timer completion and foreground resumption
+   separately. Reject overruns in either wall or media time. Compare
+   with a temporary macOS activity guard in separate ABBA diagnostics
+   before attributing the delays to App Nap. In [E40's timing series](../experiments/e40-native/#hosted-timing-results)
+   all five Mac samples finished within 163 ms of the target. The
+   largest foreground wait was 112 ms. Leave the guard experimental.
+   Windows submitted 240/240 pictures, but GStreamer audio fallback
+   timed out after 39.91 s. [E51](../experiments/e51-loader/) lets GPUI
+   handle commands while GStreamer scans plugins. With a fresh Linux
+   registry, median player creation fell from 1,009 ms to 62 µs in four
+   audio pairs. Playing improved by 37 ms paired, with one slower start.
+   Active RSS rose by 0.16 MiB paired. No sustained CPU claim. Trace the
+   remaining 157 ms polling gap and verify Windows audio independently.
+   With visible controls and sound, first picture fell from 497 to 389 ms.
+   CPU was 40.27% → 37.01%, RSS 166.98 → 166.92 MiB, drops 10 → 7.
+   Paused CPU rose in all pairs. Seek p95 rose from 61 to 82 ms.
+   [E51 follow-up](../experiments/e51-loader/#hosted-startup-and-timing)
+   reached muted Windows fallback playback in 5.55 s. Native audio still
+   lacked an endpoint. Three Mac timing runs stalled on foreground
+   dispatch for 11–15 s, including both guarded runs. Check visibility.
+   Unmuted Linux audio used 1.05% CPU and 51.80 MiB on a virtual sink.
    In [four fresh pairs](../experiments/e47-frame-move/#fresh-external-reference)
    with sound, mpv x11 used 19.10% CPU and 80.82 MiB RSS vs stock
    gpui-av at 30.69% and 165.30 MiB. GPUI submitted 954/958 pictures.
@@ -285,6 +305,63 @@ Work in this order. Close an item with linked measurements or tests.
    to 36.40%, active RSS from 167.10 to 167.74 MiB and reported drops
    from eight to nine. Keep stock GPUI. Prioritize avoiding copies
    over adding an upstream accessor to recycle their destination.
+   [E50](../experiments/e50-planes/) isolates late I420 conversion
+   with the ordinary queue. Offer optional `gstreamer-planar` on the
+   platform and player crates. In four clean windowless pairs CPU
+   fell from 4.57% to 3.45% and RSS from 66.28 to 64.56 MiB without
+   drops. Paused CPU rose. With controls and sound, eight pairs gave
+   36.95% → 35.52% CPU, 167.38 → 165.46 MiB and 27 → 8 losses.
+   CPU rose in three of four repeat pairs. Keep default BGRA while
+   testing other formats, startup and performance under load.
+   [E52](../experiments/e52-mkv/) tested extending the experimental
+   `gstreamer-low-memory` profile to SD AVC Matroska files with a
+   bounded track probe and fewer workers. The verified stream copy
+   used 6.45% → 5.20% CPU and 73.87 → 65.98 MiB without a view.
+   Across seven matched visible pairs RSS fell from 175.68 to
+   166.91 MiB. CPU rose from 35.62% to 36.36%, seek p95 from 52 to
+   64 ms and drops from 9 to 13. One additional pair failed packet
+   accounting. [E53](../experiments/e53-workers/) separated decoder
+   and conversion limits. Keep automatic scheduling by default and
+   limit only decoding on eligible MKV in the low-memory profile.
+   That saved 8.15 MiB paired windowless and 7.99 MiB paired with
+   controls. Both visible builds submitted 957/960. Full CPU rose
+   from 38.49% to 39.91%, seek p95 from 58 to 73 ms and peak clock
+   difference from 30 to 81 ms. Check lower-core devices and sync.
+   [E54](../experiments/e54-stock/) checked the original MP4 with
+   default settings. Across 20 pairs, CPU was 36.18% → 34.78%
+   (+0.39 points paired) and RSS 166.47 → 166.80 MiB. Submissions
+   fell from 4773/4800 to 4744/4800. Three runs contributed 40 of
+   56 drops. Test controlled load and frame deadlines before claiming
+   parity. All 800 seeks were exact. The CPU target remains open.
+   [E55](../experiments/e55-drops/) separates reported losses by stage.
+   All four losses in 960 fresh intervals on the instrumented build
+   were pending replacements. Two foreground stalls produced 17
+   replacements. Two process stalls produced 52 upstream and sink
+   losses plus ten replacements. E54 has no breakdown. Check sample
+   arrival spacing and paint delay before changing scheduling.
+   [E56](../experiments/e56-handoff/) timed ten replacements in
+   2,880 ordinary traced intervals. Five pictures waited under
+   20.83 ms and five at least 40 ms. Three of the latter had no
+   foreground mark. All ten came from three of twelve sessions.
+   Keep one pending picture. Compare scheduling and render times
+   under controlled load before increasing queue depth.
+   [E57](../experiments/e57-workers/) compared default Mesa software
+   rendering with one LLVMpipe worker per pool. CPU fell in all eight
+   pairs (36.47% → 29.06%), RSS moved from 167.07 to 166.84 MiB
+   and reported losses fell from 12 to 4. Worker CPU fell by 461 ms
+   per eight seconds. Seek p95 rose in six pairs. Keep this setting
+   diagnostic only. Preserve host policy and the default CPU target.
+   In four more pairs, mpv x11 used 18.85% CPU and 80.92 MiB
+   against gpui-av at 29.38% and 166.63 MiB with this setting.
+   [E58](../experiments/e58-queue/) isolates the short decoded queue
+   with sound. Windowless CPU fell from 6.06% to 4.72% and RSS from
+   66.18 to 64.53 MiB. Full player RSS fell from 167.04 to 165.61 MiB
+   and losses from 15 to 6. CPU rose from 34.34% to 34.83%.
+   Offer `Source::prefer_low_memory` per file on Linux with stock GPUI.
+   Apply E20 to eligible MP4s and E53 to eligible MKVs. Keep ordinary
+   buffering and conversion defaults. Test physical sync under load.
+   One default E27 rerun produced 148 audio metadata diagnostics
+   during audio-only playback. Keep track switching under test.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
@@ -736,6 +813,10 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   tell). `--base-url` plays the same corpus over HTTP with `--header`.
   `--soak <seconds>` loops one clip and samples memory and CPU every five
   seconds (criterion 3). The process exits 0 only when everything passed.
+- **Frame losses.** GStreamer reports decoder, orientation, conversion,
+  sink, copy and replacement counts through `Stats::frame_drops`.
+  The sum equals `frames_dropped` in the same snapshot. Offscreen
+  replacements remain separate. Other backends return `None`.
 - **Drift.** `Stats::max_drift` is the largest gap a session has seen
   between a frame's timestamp and its clock at the moment the frame was
   drawn; `None` when the session does not measure it.
@@ -802,6 +883,27 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   loopback server, we set its proxy to `direct://`. Otherwise a fixed
   `http_proxy` can intercept the local request even with `no_proxy` set.
   Upstream requests keep the system proxy policy.
+  Dropping the proxy signals shutdown through `Fetch::cancel`. The
+  GStreamer fetcher shares a single GIO cancellation token between the
+  proxy, HTTP sends (including redirects) and body reads. It stays
+  cancelled so a racing new request cannot restart the transfer.
+  No request thread join on the UI thread. This does not interrupt
+  blocked downstream writes. Other fetchers retain the default no-op.
+
+  Linux regression check on Debian 13 with GLib 2.84.4 and libsoup
+  3.6.5, using a loopback server that holds the socket open before
+  headers or after a partial body. Both old clients timed out after
+  three seconds. With cancellation, time from dropping the proxy to
+  client EOF across twenty runs per case had medians of 0.44 ms in
+  both cases and maxima of 2.12 ms and 1.33 ms respectively.
+  This measures proxy shutdown only. Run
+  `cargo test --workspace dropping_proxy_cancels -- --nocapture`
+  with libsoup 3 installed. Credit the GNOME GLib and libsoup developers
+  for [GCancellable](https://gitlab.gnome.org/GNOME/glib/-/blob/2.84.4/gio/gcancellable.c)
+  and [SoupSession](https://gitlab.gnome.org/GNOME/libsoup/-/blob/3.6.5/libsoup/soup-session.c).
+  The system libraries are loaded dynamically. Debian copyright notices
+  list LGPL-2.1+ for GLib and LGPL-2+ with per-file exceptions for
+  libsoup. No upstream source is bundled.
   Only without libsoup 3 do headers still go into
   `extra-headers` from playbin's `source-setup`; a source element without
   that property fails the media as `Unsupported`.

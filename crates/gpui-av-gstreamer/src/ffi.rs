@@ -197,6 +197,8 @@ library!(Soup {
 });
 
 library!(Gio {
+    g_cancellable_new: unsafe extern "C" fn() -> *mut c_void,
+    g_cancellable_cancel: unsafe extern "C" fn(*mut c_void),
     g_input_stream_read: unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_void, *mut *mut GError) -> isize,
     g_input_stream_close: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut GError) -> gboolean,
 });
@@ -318,7 +320,7 @@ library!(Gst {
     gst_pad_remove_probe: unsafe extern "C" fn(*mut c_void, std::ffi::c_ulong),
     gst_pad_get_parent_element: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     gst_pad_get_current_caps: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    #[cfg(all(test, any(feature = "planar", feature = "short-queue")))]
+    #[cfg(all(test, any(target_os = "linux", feature = "planar", feature = "short-queue")))]
     gst_caps_from_string: unsafe extern "C" fn(*const c_char) -> *mut c_void,
     gst_caps_get_structure: unsafe extern "C" fn(*const c_void, c_uint) -> *const c_void,
     gst_structure_get_name: unsafe extern "C" fn(*const c_void) -> *const c_char,

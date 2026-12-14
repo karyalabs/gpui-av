@@ -1,0 +1,2 @@
+{"features": "default", "seconds": 18.462157754001964, "cpu_percent": 13.476160442084234, "peak_rss_mib": 77.55859375, "sessions": [{"audio_only": false, "submitted": 0, "unmounted": 192, "dropped": 0}, {"audio_only": true, "submitted": 0, "unmounted": 0, "dropped": 0}]}
+{"features": "all", "seconds": 18.22456919099932, "cpu_percent": 8.096794961434625, "peak_rss_mib": 76.66796875, "sessions": [{"audio_only": false, "submitted": 0, "unmounted": 192, "dropped": 0}, {"audio_only": true, "submitted": 0, "unmounted": 0, "dropped": 0}]}
