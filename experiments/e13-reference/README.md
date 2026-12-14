@@ -25,8 +25,9 @@ not peak memory or GPU allocations. Warm caches, driver versions,
 display scaling, audio routing and the compositor can change results.
 Do not subtract these values to estimate decoder cost.
 
-mpv reports renderer drops and decoder drops separately. GPUI counts
-pictures replaced or dropped by the sink. None measures scanout. The
+mpv reports renderer drops and decoder drops separately. GPUI tracks
+replacements and sink losses. Since [E35](../e35-accounting/), it
+also counts selected upstream video drops on single-video streams. None measures scanout. The
 mpv clock sample at the end is different from GPUI's worst measured
 frame timestamp offset from the playback clock. Neither verifies
 lip sync at a physical speaker. Startup to mpv playback-restart includes
@@ -52,6 +53,12 @@ private and proportional memory during playback and after stopping.
 Requires access to smaps_rollup for the lab process and mpv child.
 See [E20](../e20-memory/) for definitions, limits and reference data.
 
+On Linux add `--modules` to enable thread accounting and record
+proportional memory by executable and library just before sampling
+threads. It requires procfs smaps access to both players. Only library
+basenames and aggregate groups are recorded. Review these names
+before publishing. See [E36](../e36-mappings/) for limitations.
+
 On Linux add `--threads` for an eight-second CPU breakdown by thread
 name. The optional collector reads task statistics at two endpoints
 from outside the player. It starts four seconds after launching the
@@ -64,6 +71,21 @@ between reads. Linux truncates names and unrelated work may share a
 name. `[main]` is the process leader, and `[renamed]` groups threads
 that changed names. Use process CPU for the ten-second comparison.
 See [E24](../e24-simple/) for the instrumentation and results.
+
+With a dedicated Linux X server, pass `--display-pid PID` for visible
+playback. This enables thread sampling and reads whole-process CPU
+ticks from /proc/PID/stat for the player and server over the same
+eight seconds. The server PID, start time and name must remain stable
+across trials. Use the PID of the server for DISPLAY. The runner cannot
+separate other clients' work or detect an unrelated but stable PID.
+The combined median uses per-run sums. Keep the ten-second player
+metric separate. The legacy lab field `server_percent` uses its own
+environment variables. See `thread_cpu.display_sample` for this pair.
+
+For windowless video, use the backend example with `--unmounted`.
+This selects mpv software decoding and null video output. The GPUI
+backend must report frames replaced while unmounted and zero submitted
+frames. See [E31](../e31-display/) for commands and interpretation.
 
 Use the .exe paths on Windows. The runner uses Unix sockets on Linux
 and macOS and a private named pipe on Windows. Confirm the measured

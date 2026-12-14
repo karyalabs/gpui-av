@@ -14,7 +14,6 @@ use gpui_av::{
     TransferFunction,
 };
 use image::{Frame as ImageFrame, RgbaImage};
-use smallvec::SmallVec;
 
 use crate::ffi::{self, Api, GstMessage};
 
@@ -119,10 +118,33 @@ impl Replacements {
     }
 }
 
+/// Keep the handoff and its timestamp under the same lock. A ready
+/// picture cannot fail to map on the UI thread. A deferred one can.
+#[derive(Default)]
+pub(crate) struct Inbox {
+    pub pending: Option<Frame>,
+    accepted: Option<Duration>,
+}
+
+impl Inbox {
+    pub fn take(&mut self) -> Option<Frame> {
+        let frame = self.pending.take()?;
+        self.accepted = match &frame.picture {
+            Picture::Ready(_) => frame.pts,
+            Picture::Deferred(_) => None,
+        };
+        Some(frame)
+    }
+
+    fn already_shown(&self, pts: Duration) -> bool {
+        self.pending.is_none() && self.accepted == Some(pts)
+    }
+}
+
 /// Shared between the appsink's callbacks and the session.
 pub(crate) struct Shared {
     events: gpui_av::EventSink,
-    pub latest: Mutex<Option<Frame>>,
+    pub latest: Mutex<Inbox>,
     pub replacements: Replacements,
     #[cfg(feature = "planar")]
     converter: Mutex<Option<Box<crate::planar::Converter>>>,
@@ -228,6 +250,15 @@ impl Drop for Message<'_> {
     }
 }
 
+/// Each stage reports its own cumulative count since the last flush.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VideoStage {
+    Decoder,
+    Flip,
+    Convert,
+    Sink,
+}
+
 /// What a bus message means to the session.
 pub(crate) enum Event {
     Eos,
@@ -246,8 +277,7 @@ pub(crate) enum Event {
         name: String,
         essential: bool,
     },
-    /// The video sink's count of frames dropped for being late.
-    SinkDropped(u64),
+    VideoDropped(VideoStage, u64),
     Other,
 }
 
@@ -616,13 +646,18 @@ impl Pipeline {
     /// The stretches that can play without waiting for the network: all
     /// of a local file, otherwise what playbin's buffering query reports
     /// (time ranges, or percentages of `duration`).
-    pub fn buffered(&self) -> Vec<Range<Duration>> {
+    pub fn buffered(&self, reported_duration: Option<Duration>) -> Vec<Range<Duration>> {
+        if self.local {
+            // A transport can ask on every paint. Avoid a synchronous query
+            // through the graph when we already know the whole file range.
+            return reported_duration
+                .or_else(|| self.duration())
+                .map(|end| vec![Duration::ZERO..end])
+                .unwrap_or_default();
+        }
         let Some(duration) = self.duration() else {
             return Vec::new();
         };
-        if self.local {
-            return vec![Duration::ZERO..duration];
-        }
         let gst = &self.api.gst;
         // SAFETY: a new query we own and free; a valid element; plain out
         // parameters, read only for indices the query says it has.
@@ -1024,6 +1059,13 @@ impl Pipeline {
         }
     }
 
+    /// Local audio-only sessions have no caption or video callbacks
+    /// that need to be checked independently of the bus.
+    #[cfg(target_os = "linux")]
+    pub fn local_audio_only(&self) -> bool {
+        self.local && self.sink.is_none() && self.text_sink.is_none()
+    }
+
     /// Watch readiness only. GStreamer owns the descriptor and drains
     /// notifications itself in gst_bus_pop. Never read or change its flags.
     #[cfg(target_os = "linux")]
@@ -1101,7 +1143,7 @@ impl Pipeline {
                 ffi::GST_MESSAGE_ASYNC_DONE if source == self.playbin => Event::AsyncDone,
                 ffi::GST_MESSAGE_DURATION_CHANGED => Event::DurationChanged,
                 ffi::GST_MESSAGE_CLOCK_LOST => Event::ClockLost,
-                ffi::GST_MESSAGE_QOS if self.sink.as_ref().is_some_and(|s| source == s.0) => {
+                ffi::GST_MESSAGE_QOS if !source.is_null() && self.sink.is_some() => {
                     let (mut format, mut processed, mut dropped) = (0, 0u64, 0u64);
                     (gst.gst_message_parse_qos_stats)(
                         raw,
@@ -1109,10 +1151,33 @@ impl Pipeline {
                         &mut processed,
                         &mut dropped,
                     );
-                    if dropped == u64::MAX {
-                        Event::Other
+                    if format != ffi::GST_FORMAT_BUFFERS || matches!(dropped, 0 | u64::MAX) {
+                        return Event::Other;
+                    }
+                    if self.sink.as_ref().is_some_and(|s| source == s.0) {
+                        return Event::VideoDropped(VideoStage::Sink, dropped);
+                    }
+
+                    // Never charge an inactive video track to playback. Only
+                    // attribute upstream losses when one stream is known.
+                    // The message owns its source, which need not be an element.
+                    let is_a = |name: &std::ffi::CStr| {
+                        let ty = (api.gobject.g_type_from_name)(name.as_ptr());
+                        ty != 0 && (api.gobject.g_type_check_instance_is_a)(source, ty) != 0
+                    };
+                    let stage = if is_a(c"GstVideoDecoder") {
+                        VideoStage::Decoder
+                    } else if is_a(c"GstVideoFlip") {
+                        VideoStage::Flip
+                    } else if is_a(c"GstVideoConvert") {
+                        VideoStage::Convert
                     } else {
-                        Event::SinkDropped(dropped)
+                        return Event::Other;
+                    };
+                    if self.video_streams() == 1 {
+                        Event::VideoDropped(stage, dropped)
+                    } else {
+                        Event::Other
                     }
                 }
                 ffi::GST_MESSAGE_ELEMENT => {
@@ -1507,7 +1572,26 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             return ffi::GST_FLOW_OK;
         }
         let pts = (*buffer).pts;
-        let picture = if shared.mounts.load(Ordering::Relaxed) == 0 {
+        // Appsink returns the preroll again on play. A seek can also
+        // deliver additional samples clipped to that same timestamp.
+        // Inner::take_frame already ignores those if the picture is
+        // shown. Avoid the copy and wakeup only in that exact case.
+        // A new preroll, a pending replacement or an unknown timestamp
+        // must still go through the normal handoff.
+        let mounted = shared.mounts.load(Ordering::Relaxed) != 0;
+        if mounted
+            && !preroll
+            && pts != ffi::GST_CLOCK_TIME_NONE
+            && shared.last_pts.load(Ordering::Relaxed) == pts + 1
+            && shared
+                .latest
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .already_shown(Duration::from_nanos(pts))
+        {
+            return ffi::GST_FLOW_OK;
+        }
+        let picture = if !mounted {
             Picture::Deferred(sample)
         } else {
             let Some(image) = sample.copy(shared) else {
@@ -1531,7 +1615,7 @@ unsafe fn take_sample(sink: *mut c_void, data: *mut c_void, preroll: bool) -> ff
             .unwrap_or_else(|error| error.into_inner());
         let pts = frame.pts;
         let deferred = matches!(frame.picture, Picture::Deferred(_));
-        if let Some(old) = latest.replace(frame) {
+        if let Some(old) = latest.pending.replace(frame) {
             // Keep transitions and sink lateness in the ordinary drop count.
             let hidden = deferred && matches!(old.picture, Picture::Deferred(_));
             shared.replacements.record(old.pts, pts, hidden);
@@ -1611,10 +1695,7 @@ unsafe fn copy_frame(
 
 fn picture(width: u32, height: u32, pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
     let image = RgbaImage::from_raw(width, height, pixels)?;
-    Some(Arc::new(RenderImage::new(SmallVec::from_elem(
-        ImageFrame::new(image),
-        1,
-    ))))
+    Some(Arc::new(RenderImage::new([ImageFrame::new(image)])))
 }
 
 /// A buffering range from a query, as times; `None` for a format this
@@ -1681,6 +1762,44 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn picture_moves_the_owned_pixel_buffer_into_gpui() {
+        let pixels = vec![3, 5, 7, 255, 11, 13, 17, 128];
+        let original = pixels.as_ptr();
+        let image = picture(2, 1, pixels).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        assert_eq!(bytes, [3, 5, 7, 255, 11, 13, 17, 128]);
+        assert_eq!(image.frame_count(), 1);
+        assert_eq!(bytes.as_ptr(), original, "pixel allocation was copied");
+    }
+
+    #[test]
+    fn duplicate_filter_requires_an_accepted_picture_and_no_pending_frame() {
+        let mut inbox = Inbox::default();
+        let ready = |pts| Frame {
+            pts,
+            picture: Picture::Ready(picture(1, 1, vec![0; 4]).unwrap()),
+        };
+        let zero = Duration::ZERO;
+        let later = Duration::from_millis(42);
+        assert!(!inbox.already_shown(zero));
+        inbox.pending = Some(ready(Some(zero)));
+        assert!(!inbox.already_shown(zero));
+        inbox.take().unwrap();
+        assert!(inbox.already_shown(zero));
+        assert!(!inbox.already_shown(later));
+        assert!(inbox.take().is_none());
+        assert!(inbox.already_shown(zero));
+        inbox.pending = Some(ready(Some(later)));
+        assert!(!inbox.already_shown(zero));
+        assert!(!inbox.already_shown(later));
+        inbox.take().unwrap();
+        assert!(inbox.already_shown(later));
+        inbox.pending = Some(ready(None));
+        inbox.take().unwrap();
+        assert!(!inbox.already_shown(later));
+    }
 
     #[test]
     fn unmounted_replacements_do_not_inflate_drops_on_return() {

@@ -20,6 +20,7 @@ pub type GstFlowReturn = c_int;
 pub const GST_CLOCK_TIME_NONE: GstClockTime = u64::MAX;
 pub const GST_FLOW_OK: GstFlowReturn = 0;
 pub const GST_FORMAT_TIME: c_int = 3;
+pub const GST_FORMAT_BUFFERS: c_int = 4;
 pub const GST_FORMAT_PERCENT: c_int = 5;
 /// What 100% is in `GST_FORMAT_PERCENT` values.
 pub const GST_FORMAT_PERCENT_MAX: i64 = 1_000_000;
@@ -164,6 +165,8 @@ library!(Glib {
 });
 
 library!(GObject {
+    g_type_from_name: unsafe extern "C" fn(*const c_char) -> usize,
+    g_type_check_instance_is_a: unsafe extern "C" fn(*mut c_void, usize) -> gboolean,
     g_type_name_from_instance: unsafe extern "C" fn(*mut c_void) -> *const c_char,
     g_object_set: unsafe extern "C" fn(*mut c_void, *const c_char, ...),
     g_object_get: unsafe extern "C" fn(*mut c_void, *const c_char, ...),

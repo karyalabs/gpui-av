@@ -14,7 +14,27 @@ use gpui_av::{
 };
 
 use crate::ffi;
-use crate::pipeline::{CUE_LIMIT, Event, Pipeline};
+use crate::pipeline::{CUE_LIMIT, Event, Pipeline, VideoStage};
+
+#[derive(Default)]
+struct VideoDrops {
+    seen: [u64; 4],
+    total: u64,
+}
+
+impl VideoDrops {
+    fn record(&mut self, stage: VideoStage, dropped: u64) {
+        let previous = &mut self.seen[stage as usize];
+        // A counter may restart if an element is replaced.
+        let delta = dropped.checked_sub(*previous).unwrap_or(dropped);
+        self.total = self.total.saturating_add(delta);
+        *previous = dropped;
+    }
+
+    fn flushed(&mut self) {
+        self.seen.fill(0);
+    }
+}
 
 /// A text sink can deliver the next cue before the current one expires.
 #[derive(Default)]
@@ -101,6 +121,8 @@ struct Inner {
     reported: PlaybackState,
     /// The media prerolled: its properties are known.
     loaded: bool,
+    /// Refreshed with MediaInfo at preroll and on DURATION_CHANGED.
+    reported_duration: Option<Duration>,
     failed: bool,
     /// The app asked for playback or a pause.
     started: bool,
@@ -122,8 +144,9 @@ struct Inner {
     seeking: Option<Duration>,
     rotation: Option<Rotation>,
     missing_plugin: Option<String>,
-    /// The frame on screen, and its presentation time.
-    shown: Option<(Option<Duration>, std::sync::Arc<gpui::RenderImage>)>,
+    /// The last counted timestamp outlives the CPU image when hidden.
+    shown_pts: Option<Duration>,
+    shown: Option<std::sync::Arc<gpui::RenderImage>>,
     /// Only images that went through GPUI need retiring from its atlas.
     uploaded: Option<std::sync::Arc<gpui::RenderImage>>,
     #[cfg(target_os = "linux")]
@@ -131,8 +154,7 @@ struct Inner {
     #[cfg(target_os = "linux")]
     overlay_failed: bool,
     presented: u64,
-    sink_dropped: u64,
-    sink_dropped_seen: u64,
+    video_drops: VideoDrops,
     drift_from: Option<Instant>,
     max_drift: Option<Duration>,
     /// Time spent in `paint_image` for new frames (GPUI's upload), for
@@ -158,6 +180,7 @@ impl GstSession {
             events,
             reported: PlaybackState::Loading,
             loaded: false,
+            reported_duration: None,
             failed: false,
             started: false,
             wants_play: false,
@@ -172,6 +195,7 @@ impl GstSession {
             seeking: None,
             rotation: None,
             missing_plugin: None,
+            shown_pts: None,
             shown: None,
             uploaded: None,
             #[cfg(target_os = "linux")]
@@ -179,8 +203,7 @@ impl GstSession {
             #[cfg(target_os = "linux")]
             overlay_failed: false,
             presented: 0,
-            sink_dropped: 0,
-            sink_dropped_seen: 0,
+            video_drops: VideoDrops::default(),
             drift_from: None,
             max_drift: None,
             upload: Duration::ZERO,
@@ -199,23 +222,28 @@ impl GstSession {
                     }
                     #[cfg(target_os = "linux")]
                     if let Some(signal) = &bus {
-                        // Keep the short deadline during transitions. In steady
-                        // state, caption reads drain their own samples. The
-                        // fallback covers unmounted cues and truncated video.
-                        let delay = inner
-                            .try_borrow()
-                            .ok()
-                            .filter(|i| i.loaded && !i.buffering && i.seeking.is_none())
-                            .map_or(POLL_INTERVAL, |_| Duration::from_millis(250));
+                        // Keep transition checks and video deadlines. Local
+                        // audio has no captions, header checks or picture EOS.
+                        // The bus reports state, errors, seeks and track EOS.
+                        let delay = match inner.try_borrow() {
+                            Ok(i) if i.loaded && !i.buffering && i.seeking.is_none() => {
+                                (!i.pipeline.local_audio_only())
+                                    .then_some(Duration::from_millis(250))
+                            }
+                            _ => Some(POLL_INTERVAL),
+                        };
                         drop(inner);
-                        let timer = cx.background_executor().timer(delay);
-                        if futures_lite::future::or(signal.readable(), async {
-                            timer.await;
-                            Ok(())
-                        })
-                        .await
-                        .is_err()
-                        {
+                        let result = if let Some(delay) = delay {
+                            let timer = cx.background_executor().timer(delay);
+                            futures_lite::future::or(signal.readable(), async {
+                                timer.await;
+                                Ok(())
+                            })
+                            .await
+                        } else {
+                            signal.readable().await
+                        };
+                        if result.is_err() {
                             bus = None;
                         }
                         continue;
@@ -342,13 +370,7 @@ impl Inner {
                         self.pipeline.set_state(ffi::GST_STATE_PLAYING);
                     }
                 }
-                Event::SinkDropped(dropped) => {
-                    // The count restarts after a flush.
-                    self.sink_dropped += dropped
-                        .checked_sub(self.sink_dropped_seen)
-                        .unwrap_or(dropped);
-                    self.sink_dropped_seen = dropped;
-                }
+                Event::VideoDropped(stage, dropped) => self.video_drops.record(stage, dropped),
                 Event::Other => {}
             }
         }
@@ -500,6 +522,7 @@ impl Inner {
             audio_track: self.pipeline.audio_track(),
             text_track: self.text_on.then(|| self.pipeline.text_track()).flatten(),
         };
+        self.reported_duration = info.duration;
         self.events.info(info);
     }
 
@@ -545,6 +568,7 @@ impl Inner {
         if !self.pipeline.seek(position) {
             return false;
         }
+        self.video_drops.flushed();
         self.cues.seek(self.pipeline.local);
         self.drift_from = Some(Instant::now() + SETTLE);
         true
@@ -559,11 +583,7 @@ impl Inner {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         let Some(frame) = frame else { return };
-        if self
-            .shown
-            .as_ref()
-            .is_some_and(|(pts, _)| *pts == frame.pts && frame.pts.is_some())
-        {
+        if self.shown.is_some() && frame.pts.is_some() && self.shown_pts == frame.pts {
             // The preroll frame again, as the first sample.
             return;
         }
@@ -585,7 +605,27 @@ impl Inner {
             let drift = position.abs_diff(pts);
             self.max_drift = Some(self.max_drift.unwrap_or_default().max(drift));
         }
-        self.shown = Some((pts, picture));
+        self.shown_pts = pts;
+        self.shown = Some(picture);
+    }
+
+    fn release_hidden_picture(&mut self) {
+        let shared = &self.pipeline.shared;
+        // A paused view can remount without another callback. Keep its
+        // image until a queued sample can supply the returning picture.
+        if self.shown.is_some()
+            && shared.mounts.load(Ordering::Relaxed) == 0
+            && shared
+                .latest
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pending
+                .is_some()
+        {
+            // GPUI uses weak references for automatic atlas cleanup.
+            self.shown = None;
+            self.uploaded = None;
+        }
     }
 
     fn retire(&mut self, window: &mut Window) {
@@ -605,6 +645,7 @@ impl Drop for Mount {
             let inner = &mut *inner.borrow_mut();
             let last = inner.pipeline.shared.mounts.fetch_sub(1, Ordering::Relaxed) == 1;
             if last {
+                inner.release_hidden_picture();
                 #[cfg(target_os = "linux")]
                 {
                     inner.overlay = None;
@@ -637,7 +678,7 @@ impl Session for GstSession {
             return false;
         }
         inner.take_frame();
-        let Some((_, image)) = &inner.shown else {
+        let Some(image) = &inner.shown else {
             return false;
         };
         match crate::x11::Overlay::place(
@@ -664,19 +705,19 @@ impl Session for GstSession {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn present_frame(&mut self) -> bool {
         let inner = &mut *self.inner.borrow_mut();
-        if inner.overlay.is_none() || inner.text_on {
-            return false;
+        inner.release_hidden_picture();
+        #[cfg(target_os = "linux")]
+        if inner.overlay.is_some() && !inner.text_on {
+            inner.take_frame();
+            if let (Some(overlay), Some(image)) = (&mut inner.overlay, &inner.shown)
+                && overlay.draw(image, inner.presented).is_ok()
+            {
+                return true;
+            }
+            inner.overlay = None;
         }
-        inner.take_frame();
-        if let (Some(overlay), Some((_, image))) = (&mut inner.overlay, &inner.shown)
-            && overlay.draw(image, inner.presented).is_ok()
-        {
-            return true;
-        }
-        inner.overlay = None;
         false
     }
 
@@ -807,7 +848,7 @@ impl Session for GstSession {
         if !inner.loaded {
             return Vec::new();
         }
-        inner.pipeline.buffered()
+        inner.pipeline.buffered(inner.reported_duration)
     }
 
     fn stats(&self) -> Stats {
@@ -815,9 +856,12 @@ impl Session for GstSession {
         let counts = &inner.pipeline.shared.replacements;
         let mut stats = Stats::new(
             inner.presented,
-            counts.dropped.load(Ordering::Relaxed) + inner.sink_dropped,
+            counts
+                .dropped
+                .load(Ordering::Relaxed)
+                .saturating_add(inner.video_drops.total),
         );
-        stats.last_frame_pts = inner.shown.as_ref().and_then(|(pts, _)| *pts);
+        stats.last_frame_pts = inner.shown_pts;
         stats.frames_unmounted = counts.unmounted.load(Ordering::Relaxed);
         match inner.max_drift {
             Some(drift) => stats.with_max_drift(drift),
@@ -845,7 +889,7 @@ impl Session for GstSession {
         let new_frame = inner.presented != shown;
         let started = Instant::now();
         let mut uploaded = None;
-        if let Some((_, image)) = &inner.shown {
+        if let Some(image) = &inner.shown {
             if let Err(error) = window.paint_image(
                 placement.bounds,
                 placement.bounds,
@@ -923,6 +967,23 @@ mod tests {
     use gpui::{AppContext, TestAppContext};
     use gpui_av::{PlayerEvent, Source, VideoPlayer};
     use std::cell::Cell;
+
+    #[test]
+    fn qos_counters_are_independent_and_restart_after_flush() {
+        use VideoStage::*;
+        let mut drops = VideoDrops::default();
+        for (stage, count) in [(Sink, 1), (Flip, 1), (Flip, 3), (Decoder, 20), (Sink, 1)] {
+            drops.record(stage, count);
+        }
+        assert_eq!(drops.total, 24);
+        drops.record(Convert, 2);
+        drops.record(Decoder, 1);
+        assert_eq!(drops.total, 27);
+        drops.flushed();
+        drops.record(Sink, 1);
+        drops.record(Flip, 4);
+        assert_eq!(drops.total, 32);
+    }
 
     #[test]
     fn early_cues_preserve_the_active_caption_and_history_is_bounded() {
@@ -1008,6 +1069,146 @@ mod tests {
                 assert_eq!(p.text().as_deref(), expected, "at {target:?}");
             });
         }
+    }
+
+    #[gpui::test]
+    #[ignore = "needs the verified local GPUI_AV_CLIP with at least eight seconds"]
+    fn hidden_picture_lifetime(cx: &mut TestAppContext) {
+        use std::sync::Arc;
+
+        // Keep a weak handle for checking ownership without needing a GPU.
+        #[derive(Default)]
+        struct Probe(RefCell<std::rc::Weak<RefCell<Inner>>>);
+        impl gpui_av::Backend for Probe {
+            fn name(&self) -> &'static str {
+                "probe"
+            }
+
+            fn open(
+                &self,
+                source: Source,
+                events: EventSink,
+                cx: &mut App,
+            ) -> Result<Box<dyn Session>, Error> {
+                let api = ffi::api().unwrap();
+                let uri = crate::native::file_uri(api, source.path().unwrap())?;
+                let pipeline = Pipeline::new(api, &uri, &[], None, None, false, events.clone())?;
+                let session = GstSession::new(pipeline, None, events, cx);
+                self.0.replace(Rc::downgrade(&session.inner));
+                Ok(Box::new(session))
+            }
+        }
+
+        cx.executor().allow_parking();
+        let backend = Rc::new(Probe::default());
+        let source = Source::file(std::env::var_os("GPUI_AV_CLIP").unwrap());
+        let player = cx.new(|cx| {
+            let mut p = VideoPlayer::with_backend(source, backend.clone(), cx);
+            p.set_muted(true, cx);
+            p.pause();
+            p
+        });
+        let inner = backend.0.borrow().upgrade().unwrap();
+        let mount = || {
+            inner
+                .borrow()
+                .pipeline
+                .shared
+                .mounts
+                .fetch_add(1, Ordering::Relaxed);
+            Mount(Rc::downgrade(&inner))
+        };
+        let paint = || {
+            let mut session = inner.borrow_mut();
+            session.take_frame();
+            session.uploaded = session.shown.clone();
+            Arc::downgrade(session.shown.as_ref().unwrap())
+        };
+        let queued = |target| {
+            inner
+                .borrow()
+                .pipeline
+                .shared
+                .latest
+                .lock()
+                .unwrap()
+                .pending
+                .as_ref()
+                .is_some_and(|frame| frame.pts == Some(target))
+        };
+        let paused = |p: &VideoPlayer| p.state() == &PlaybackState::Paused;
+        await_player(&player, cx, |p| paused(p) && queued(Duration::ZERO));
+        // A missing duration must fall back to a live query. A subsequent
+        // metadata refresh must replace the previous duration.
+        {
+            let mut session = inner.borrow_mut();
+            let duration = session.pipeline.duration().unwrap();
+            let check = |ranges: Vec<std::ops::Range<Duration>>| {
+                assert_eq!(ranges.len(), 1);
+                assert_eq!(ranges[0], Duration::ZERO..duration);
+            };
+            check(session.pipeline.buffered(None));
+            assert_eq!(session.reported_duration, Some(duration));
+            session.reported_duration = Some(Duration::from_millis(1));
+            let cached = session.pipeline.buffered(session.reported_duration);
+            assert_eq!(cached[0].end, Duration::from_millis(1));
+            session.send_info();
+            assert_eq!(session.reported_duration, Some(duration));
+            check(session.pipeline.buffered(session.reported_duration));
+        }
+        let first = mount();
+        let second = mount();
+        let image = paint();
+        let target = Duration::from_secs(4);
+        player.update(cx, |p, _| p.seek(target));
+        await_player(&player, cx, |p| paused(p) && queued(target));
+        drop(first);
+        assert!(image.upgrade().is_some(), "other view still mounted");
+        drop(second);
+        assert!(image.upgrade().is_none(), "replacement already queued");
+        let guard = mount();
+        let image = paint();
+        drop(guard);
+        assert!(image.upgrade().is_some(), "paused with no replacement");
+        let next = Duration::from_secs(8);
+        player.update(cx, |p, _| p.seek(next));
+        await_player(&player, cx, |p| {
+            paused(p) && queued(next) && image.upgrade().is_none()
+        });
+        assert_eq!(
+            player.read_with(cx, |p, _| p.stats().last_frame_pts),
+            Some(target)
+        );
+        let _guard = mount();
+        paint();
+        assert_eq!(
+            player.read_with(cx, |p, _| p.stats().last_frame_pts),
+            Some(next)
+        );
+
+        // Now seek while mounted so the callback supplies a ready picture.
+        // On resume, appsink replays that timestamp before advancing.
+        // No second handoff should be visible to the returning view.
+        player.update(cx, |p, _| p.seek(target));
+        await_player(&player, cx, |p| paused(p) && queued(target));
+        let accepted = paint();
+        player.update(cx, |p, _| p.play());
+        await_player(&player, cx, |_| {
+            let session = inner.borrow();
+            let inbox = session.pipeline.shared.latest.lock().unwrap();
+            if let Some(frame) = &inbox.pending {
+                assert!(
+                    frame.pts.is_some_and(|pts| pts > target),
+                    "replayed preroll"
+                );
+                true
+            } else {
+                false
+            }
+        });
+        assert!(accepted.upgrade().is_some());
+        paint();
+        assert!(accepted.upgrade().is_none());
     }
 
     fn await_player(
@@ -1137,6 +1338,74 @@ mod tests {
     fn bus_wakes_a_paused_seek_without_advancing_the_timer(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let source = Source::file(std::env::var_os("GPUI_AV_CLIP").expect("GPUI_AV_CLIP"));
+        for source in [source.clone(), source.audio_only()] {
+            verify_bus_seek(cx, source);
+        }
+    }
+
+    #[gpui::test]
+    #[ignore = "needs GStreamer 1.14+ and a seekable GPUI_AV_CLIP longer than five seconds"]
+    fn audio_loops_and_ends_without_advancing_the_timer(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let source = Source::file(std::env::var_os("GPUI_AV_CLIP").expect("GPUI_AV_CLIP"));
+        let player = cx.new(|cx| {
+            let mut p = VideoPlayer::with_backend(
+                source.audio_only(),
+                Rc::new(crate::GStreamerBackend::new()),
+                cx,
+            );
+            p.set_muted(true, cx);
+            p.set_looping(true, cx);
+            p.play();
+            p
+        });
+        let looped = Rc::new(Cell::new(false));
+        let _events = cx.update(|cx| {
+            cx.subscribe(&player, {
+                let looped = looped.clone();
+                move |_, event, _| {
+                    if matches!(event, PlayerEvent::Seeked(position) if position.is_zero()) {
+                        looped.set(true);
+                    }
+                }
+            })
+        });
+        let start = Instant::now();
+        let mut phase = 0;
+        loop {
+            cx.run_until_parked();
+            let state = player.read_with(cx, |p, _| p.state().clone());
+            assert!(!matches!(state, PlaybackState::Failed(_)), "{state:?}");
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "phase {phase}: {state:?}"
+            );
+            if phase == 0 && state == PlaybackState::Playing {
+                player.update(cx, |p, _| {
+                    let end = p.info().duration.unwrap();
+                    p.seek(end - Duration::from_millis(500));
+                });
+                phase = 1;
+            } else if phase == 1 && looped.get() {
+                player.update(cx, |p, cx| {
+                    p.set_looping(false, cx);
+                    let end = p.info().duration.unwrap();
+                    p.seek(end - Duration::from_millis(500));
+                });
+                phase = 2;
+            } else if phase == 2 && state == PlaybackState::Ended {
+                player.update(cx, |p, cx| {
+                    assert_eq!(p.stats().frames_presented, 0);
+                    assert_eq!(p.stats().frames_unmounted, 0);
+                    p.close(cx);
+                });
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn verify_bus_seek(cx: &mut TestAppContext, source: Source) {
         let player = cx.new(|cx| {
             let mut p =
                 VideoPlayer::with_backend(source, Rc::new(crate::GStreamerBackend::new()), cx);
@@ -1179,6 +1448,9 @@ mod tests {
         player.read_with(cx, |p, _| {
             assert_eq!(p.state(), &PlaybackState::Paused);
             assert!(p.position().abs_diff(Duration::from_secs(3)) < Duration::from_millis(250));
+            let ranges = p.buffered();
+            assert_eq!(ranges.len(), 1);
+            assert_eq!(ranges[0], Duration::ZERO..p.duration().unwrap());
         });
     }
 

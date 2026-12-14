@@ -1,0 +1,4 @@
+() stock RGB SHA-256 83d5af2f2465632a6177d55b46ab6771efcd575b55be907fdb12568371d447ee changed channels 0
+('--grayscale',) stock RGB SHA-256 825766989db6f9e561ab96d172634ce65a80bb323da0968a5e1031de9814fe38 changed channels 0
+('--pattern',) stock RGB SHA-256 18ef712af5296bc4ab5dacad49ee8fd5b5e19954017c8a8d24514a84ed72511f changed channels 0
+('--pattern', '--grayscale') stock RGB SHA-256 19bd442856ef03fcc9df5fa7580ebfbabed0779494fc677462cd6735d7954d0d changed channels 0

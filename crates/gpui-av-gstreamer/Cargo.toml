@@ -24,7 +24,6 @@ gpui-av.workspace = true
 gpui-av-remux.workspace = true
 gpui.workspace = true
 image.workspace = true
-smallvec.workspace = true
 libloading.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

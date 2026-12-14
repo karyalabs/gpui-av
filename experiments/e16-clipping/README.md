@@ -123,7 +123,7 @@ scripts/fetch-real-clips.sh --sample
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64
 old=$(mktemp -d)
 git archive 3a56ca9 | tar -x -C "$old"
-cp lab/examples/clipped.rs "$old/lab/examples/"
+git show 4b37838:lab/examples/clipped.rs > "$old/lab/examples/clipped.rs"
 cargo build --release --locked --manifest-path "$old/Cargo.toml" --target-dir "$old/target" \
   -p gpui-av-lab --example clipped --example pacing
 cargo build --release --locked --target-dir target \

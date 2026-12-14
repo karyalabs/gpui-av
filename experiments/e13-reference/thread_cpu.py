@@ -44,10 +44,37 @@ def delta(before, after, pid, elapsed, hz):
     }
 
 
-def sample(pid):
+def process(pid):
+    return parse_task(Path(f"/proc/{pid}/stat").read_text(errors="replace"))
+
+
+def ticks_used(before, after):
+    key, (name, ticks) = before
+    end_key, (end_name, end_ticks) = after
+    if key != end_key or name != end_name or end_ticks < ticks:
+        raise ValueError("process changed or CPU counters decreased")
+    return end_ticks - ticks
+
+
+def sample(pid, display=None):
     hz = os.sysconf("SC_CLK_TCK")
     before = snapshot(pid)
+    if display:
+        if pid == display[0][0]:
+            raise ValueError("display PID must differ from player PID")
+        server = process(display[0][0])
+        ticks_used(display, server)  # Check identity across trials.
+        player = process(pid)
     start = time.monotonic()
     time.sleep(8)
-    after = snapshot(pid)
-    return delta(before, after, pid, time.monotonic() - start, hz)
+    elapsed = time.monotonic() - start
+    if display:
+        player_cpu = ticks_used(player, process(pid)) * 100 / hz / elapsed
+        server_cpu = ticks_used(server, process(display[0][0])) * 100 / hz / elapsed
+    profile = delta(before, snapshot(pid), pid, time.monotonic() - start, hz)
+    if display:
+        profile["display_sample"] = dict(
+            seconds=elapsed, server=server[1][0], player_percent=player_cpu,
+            server_percent=server_cpu, combined_percent=player_cpu + server_cpu,
+        )
+    return profile

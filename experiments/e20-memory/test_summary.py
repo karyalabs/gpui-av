@@ -30,6 +30,22 @@ class MemoryTests(unittest.TestCase):
         self.assertNotIn("shmem_pss_mib", second["released_memory"])
         self.assertEqual(second["dropped"], 4)
 
+    def test_executable_sizes_are_constant_within_each_build(self):
+        for i, row in enumerate(self.rows):
+            row.update(binary_bytes=8000 if row["build"] == "before" else 7000,
+                       executable_pss_kib=1024 + 128 * i)
+        first, second = self.read()
+        self.assertEqual(first["executable_pss_mib"], 1.44)
+        self.assertEqual(second["binary_bytes"], 7000)
+        self.rows[0]["binary_bytes"] = 7000
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_partial_executable_measurements_fail(self):
+        self.rows[0].update(binary_bytes=7000, executable_pss_kib=1024)
+        with self.assertRaises(ValueError):
+            self.read()
+
     def test_rejects_missing_run(self):
         self.rows.pop()
         with self.assertRaises(ValueError):

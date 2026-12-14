@@ -53,7 +53,7 @@ class ReferenceTests(unittest.TestCase):
 
     @patch("compare.subprocess.check_output")
     def test_native_presenters_and_no_fallback(self, output):
-        args = SimpleNamespace(audio=False, lifecycle=True, lab=Path("pacing"))
+        args = SimpleNamespace(audio=False, unmounted=False, lifecycle=True, lab=Path("pacing"))
         for platform, name, presenter in [
             ("linux", "gstreamer", "image"),
             ("darwin", "avfoundation", "surface"),
@@ -91,3 +91,61 @@ class ThreadTests(unittest.TestCase):
     def test_decreasing_counter_fails(self):
         with self.assertRaises(ValueError):
             compare.thread_cpu.delta({(1, 1): ("A", 3)}, {(1, 1): ("A", 2)}, 1, 8, 100)
+
+    def test_display_counters_reject_reuse_and_restarts(self):
+        start = ((42, 10), ("Xvfb", 50))
+        for end in [((42, 11), ("Xvfb", 60)), ((42, 10), ("Xorg", 60)),
+                    ((42, 10), ("Xvfb", 49))]:
+            with self.assertRaises(ValueError):
+                compare.thread_cpu.ticks_used(start, end)
+
+    def test_display_uses_whole_process_over_matching_interval(self):
+        server = ((42, 10), ("Xvfb", 100))
+        app = ((1, 2), ("app", 10))
+        # A disappearing worker is included only in the process totals.
+        samples = [server, app, ((1, 2), ("app", 290)), ((42, 10), ("Xvfb", 132))]
+        tasks = [{(1, 2): ("app", 10), (3, 4): ("worker", 1)}, {(1, 2): ("app", 50)}]
+        with patch("thread_cpu.snapshot", side_effect=tasks), \
+                patch("thread_cpu.process", side_effect=samples), \
+                patch("thread_cpu.os.sysconf", return_value=100), \
+                patch("thread_cpu.time.sleep"), \
+                patch("thread_cpu.time.monotonic", side_effect=[1, 9, 9]):
+            profile = compare.thread_cpu.sample(1, server)
+        self.assertEqual(profile["departed"], 1)
+        self.assertEqual(profile["percent"]["[main]"], 5)
+        self.assertEqual(profile["display_sample"], {
+            "server": "Xvfb", "seconds": 8, "player_percent": 35,
+            "server_percent": 4, "combined_percent": 39,
+        })
+
+class BackendTests(unittest.TestCase):
+    @patch("compare.sys.platform", "linux")
+    @patch("compare.subprocess.check_output")
+    def test_windowless_requires_active_video(self, output):
+        args = SimpleNamespace(unmounted=True, audio=False, lifecycle=False, lab=Path("backend"))
+        row = dict(backend="gstreamer", audio=False, presented=0, unmounted=240)
+        output.return_value = json.dumps(row)
+        self.assertEqual(compare.gpui(args), row)
+        self.assertEqual(output.call_args.args[0], [args.lab.resolve(), compare.CLIP])
+        for change in [dict(presented=1), dict(unmounted=0), dict(audio=True)]:
+            output.return_value = json.dumps({**row, **change})
+            with self.assertRaises(RuntimeError):
+                compare.gpui(args)
+
+    def test_null_output_requires_decoded_video_and_software_path(self):
+        args = SimpleNamespace(unmounted=True, vo="null", hwdec="no")
+        props = {"current-vo": "null", "hwdec-current": "no",
+                 "video-params/w": 640, "video-params/h": 360}
+        self.assertEqual(compare.video_output(props, args)["decoded_size"], [640, 360])
+        for prop, value in [("video-params/w", None), ("video-params/h", 180),
+                            ("hwdec-current", "vaapi"), ("current-vo", "x11")]:
+            with self.assertRaises(RuntimeError):
+                compare.video_output({**props, prop: value}, args)
+
+    def test_visible_output_still_requires_matching_window(self):
+        args = SimpleNamespace(unmounted=False, vo="x11", hwdec="no")
+        props = {"current-vo": "x11", "hwdec-current": "no",
+                 "osd-width": 800, "osd-height": 530}
+        self.assertEqual(compare.video_output(props, args)["window"], [800, 530])
+        with self.assertRaises(RuntimeError):
+            compare.video_output({**props, "osd-height": 450}, args)

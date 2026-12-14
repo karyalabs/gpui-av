@@ -60,6 +60,18 @@ scripts/fetch-real-clips.sh --sample
 cargo run -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4"
 ```
 
+For lower memory use on stock GPUI, try the experimental Cargo feature
+`gstreamer-low-memory` on `gpui-av-player` or `gpui-av-platform`.
+It enables a shorter decoded queue for eligible local SD H.264 files
+and defers color conversion on 64-bit Linux where supported. It applies
+to the whole build. [Eight Linux pairs](experiments/e41-combined/)
+saved about 4 MiB per process on this clip. CPU varied and paused
+seeks could take longer. No GPUI patch or overlay is required.
+
+```sh
+cargo run --release -p gpui-av-player --features gstreamer-low-memory --example player -- "clips/real/Big Buck Bunny.mp4"
+```
+
 On a local Linux X11 display, append `--overlay` after the file path to
 try the lower-CPU [native presenter](crates/gpui-av-player/README.md#lower-cpu-use-on-a-local-x11-desktop).
 It suits a rectangular player without content drawn over the picture.
@@ -81,6 +93,11 @@ music.update(cx, |player, _| player.play());
 ```
 
 Try `cargo run -p gpui-av-player --example audio -- song.wav`.
+For a standalone process with no window, run
+`cargo run -p gpui-av-platform --example listen -- song.wav`.
+The [listen example](crates/gpui-av-platform/examples/listen.rs)
+uses GPUI's headless event loop and exits on completion or failure.
+In an existing GPUI app, keep using your app's event loop.
 See [attachment integration and platform details](crates/gpui-av-player/README.md).
 
 ## Build your own controls

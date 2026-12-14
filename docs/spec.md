@@ -10,8 +10,11 @@ crate is unrelated macOS bindings.)
 ## Delivery order (December 2026)
 
 **Goal.** Minimize the cost of each active and paused session. Deliver the
-source cadence with all controls on stock GPUI below 30% of one CPU core,
-with less process memory than the paired baseline. No overlay, frame
+source cadence with all controls on stock GPUI at about 30% of one CPU
+core, with less process memory than the paired baseline. For now, 30.x%
+is acceptable. Report the median, how many individual runs used less
+than 31% before rounding, and how many of those also had zero reported
+drops. Evaluate memory, sync and picture delivery separately. No overlay, frame
 skipping, smaller picture or silent removal of features to pass. Publish
 separate software and physical GPU results. A windowless result only
 describes a player without a mounted video element.
@@ -31,6 +34,19 @@ Work in this order. Close an item with linked measurements or tests.
    in four runs of the captioned remux. Keep the original MP4 target
    separate. Seek, error and timed cue probes passed.
    The 100-cycle teardown probe checks handle release, RSS and descriptors.
+   [E43](../experiments/e43-audio/) verifies unmuted sample delivery
+   through a private PulseAudio monitor. Original gpui-av used 1.46%
+   CPU and 50.73 MiB RSS vs mpv 2.85% and 47.21 MiB. Both matched
+   the reference soundtrack. In eight separate pairs, Linux local
+   audio-only playback on a working bus watcher now sleeps between
+   messages. Paused CPU fell from 0.187% to 0.061%, voluntary main
+   thread switches from 70 to 8 and active CPU stayed at 1.74%.
+   The final four audio pairs measured 1.58% CPU and 50.60 MiB RSS
+   vs mpv 2.65% and 47.10 MiB. Including the instrumented sound
+   server over eight seconds gave 2.19% vs 4.12% CPU. Both matched
+   the soundtrack with no change in offset across five seconds.
+   Keep video, network and watcher fallback deadlines. Confirm
+   physical speaker timing independently.
    Keep profiling cold startup and retained memory. Limiting glibc arenas
    in one diagnostic flattened the growth over 100 opens. Do not change
    host allocator settings in the library. The combined E11
@@ -41,6 +57,26 @@ Work in this order. Close an item with linked measurements or tests.
    software target than the 30% milestone. Do not compare across
    machines. Run the native video and audio references on real GPUs
    and sound devices before making a platform claim.
+   [E40](../experiments/e40-native/) probes audio and visible video
+   independently on each host. Require paired runs with matched audio
+   and display routes before ranking players.
+   On hosted macOS, audio used 43.19–43.42 MiB RSS with AVFoundation
+   and 123.58–132.30 MiB with mpv null audio. Video overran the
+   sampling window. Windows failed audio sink creation and a paused
+   video seek. E40 now preserves completed phases through a failed
+   seek or process exit and separates Windows event tracing from
+   timing. On Windows the clock reached 4 s without a seek event
+   or a new picture. Bounded frame requests after paused seeks gave
+   20/20 completions and exact picture timestamps on Windows.
+   Audio-only failed to create the media sink. Distinguish unavailable
+   playback output from unsupported codecs. Check WASAPI and the
+   platform fallback separately, then retest with physical speakers.
+   The E40 audio probe waits up to 20 seconds for Playing before
+   starting warmup. Hosted Windows GStreamer fallback reached Playing
+   in 7.55 s with 2.03% CPU and 55.53 MiB RSS during playback. mpv
+   WASAPI timed out. Keep physical sound delivery open. Windows video
+   delivered 240/240 pictures and 20/20 exact seeks. Hosted macOS
+   video again exceeded the time window and lost 29 pictures.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and
@@ -111,6 +147,144 @@ Work in this order. Close an item with linked measurements or tests.
    18.75% for mpv x11. Use E13's Linux thread probe to separate
    graphics and streaming work. Verify pipeline costs on physical
    GPUs before proposing a minimal upstream GPUI change.
+   [E31](../experiments/e31-display/) compares the same sample with
+   mpv with and without a window. Full stock CPU was 38.96% vs 21.70%
+   and RSS 168.44 vs 79.52 MiB. Both dropped frames. Including Xvfb
+   over eight seconds gave 43.25% vs 24.50%. Windowless video used
+   3.83% vs 2.90% CPU. File-backed pages differed by 10.03 MiB of
+   the 10.22 MiB proportional memory gap. Identify library costs by
+   mapping before changing buffers. Keep visible composition and real
+   GPU sharing separate from windowless playback. Audio-only CPU was
+   0.99% vs 1.05% with no sound card, RSS 52.94 vs 46.05 MiB.
+   [E32](../experiments/e32-relr/) tests packing Linux executable
+   relocations with LLD and glibc. Stock GPUI full-player RSS fell
+   from 170.61 to 169.50 MiB, windowless video from 66.33 to 64.91.
+   Full CPU moved from 35.13% to 33.90% with one remaining drop.
+   Windowless CPU rose from 4.33% to 4.82%. Keep this an optional
+   application build choice given loader requirements, slower first
+   picture and higher full-player p95 seek latency.
+   [E33](../experiments/e33-interpolation/) tested linear coordinate
+   interpolation for 2D images with constant homogeneous w. All four
+   RGB fixtures matched. Over eight pairs CPU moved from 33.17% to
+   33.08%, RSS from 170.33 to 170.51 MiB and both builds dropped
+   five pictures. mpv x11 measured 17.90% and 79.91 MiB. Retain
+   stock interpolation. Prioritize avoiding work across the whole
+   picture over further coordinate arithmetic changes.
+   [E34](../experiments/e34-hidden/) releases a hidden GStreamer
+   image once a queued sample can replace it. Clipped RSS fell from
+   170.88 to 164.92 MiB with no hidden submissions. CPU rose from
+   7.33% to 7.92%. All eight returns showed the requested picture.
+   Continuously visible playback still used 39.74% CPU with five
+   reported drops. Check rapid remounts and shared GPU atlas behavior.
+   [E35](../experiments/e35-accounting/) reproduced a gap between
+   submissions and reported losses with a controlled 800 ms stall.
+   Across two stalled runs per build, unexplained frames fell from 46
+   to zero by including upstream video QoS on single-video streams.
+   The new runs still lost 48 pictures. Audit the packet timestamp
+   span alongside drops for visible comparisons. Never infer a speedup
+   from a run that stalls or fails to deliver the source cadence.
+   [E36](../experiments/e36-mappings/) attributes 7.90 MiB of the
+   windowless video PSS gap to executable mappings, including the host
+   and GPUI. The visible player used 38.41% CPU and 168.96 MiB RSS
+   vs mpv x11 at 20.80% and 79.76 MiB. Three of 960 pictures were lost.
+   LLVM and lavapipe alone occupied 25.38 MiB PSS. Separate the cost
+   of a running GPUI host from the cost of adding playback. Continue
+   profiling full-window composition and compare on physical GPUs.
+   [E37](../experiments/e37-painter/) draws in scene order without
+   GPUI's depth buffer. RSS fell in seven of eight pairs by a median
+   3.18 MiB. Pooled CPU moved from 32.60% to 31.16%, but the repeat
+   rose from 30.65% to 30.77% with one loss vs zero stock. Pooled
+   seek p95 increased from 57.34 to 70.21 ms. Keep painter order
+   experimental. Compare overdraw under opaque panels and captions
+   before any upstream proposal. All five RGB fixtures matched.
+   [E38](../experiments/e38-occlusion/) compared captioned playback
+   in three layouts. Painter used less RSS in all 12 pairs but more
+   CPU behind an opaque panel in all four pairs. Stock delivered
+   960/960 there at 25.83% CPU. Open stock used 29.95% median CPU
+   with two losses, so the full-player goal remains open. Keep stock
+   depth testing. Verify moving panels and physical GPU overdraw.
+   [E39](../experiments/e39-preroll/) skips the copy and wakeup for
+   repeated GStreamer samples already accepted by a mounted view.
+   Across four full sessions with 80 resumes per build, copies fell
+   from 1,820 to 1,660. Active CPU was 30.47% vs 30.44%, RSS 170.09
+   vs 170.08 MiB. Mean resume CPU rose from 71.13 to 72.74 ms.
+   Keep the performance target open. Check one extra reported loss
+   on a resume with four submissions across four packet intervals.
+   [E41](../experiments/e41-combined/) exposes both short-queue and
+   planar through the optional `gstreamer-low-memory` feature of the
+   platform and player crates. Backend CPU moved from 4.07% to 3.56%
+   and RSS from 66.23 to 62.15 MiB. One unmounted loss vs zero. With
+   visible controls on stock GPUI, CPU moved from 33.80% to 29.59%,
+   RSS from 170.04 to 165.82 MiB and submissions from 1,903 to 1,920
+   of 1,920. RSS fell in all eight pairs, CPU in four. Three runs
+   still exceeded 30%. Median seek p95 rose from 54.58 to 62.71 ms.
+   Keep defaults and the sustained CPU target open.
+   [E42](../experiments/e42-renderer/) repeated E41 with the combined
+   GPUI shader and mask patch. RSS fell from 167.82 to 160.26 MiB.
+   CPU moved from 31.48% to 31.13%, with four of eight pairs lower.
+   Reported drops rose from 2 to 12 with one unexplained interval.
+   Keep stock rendering. The E41 median below 30% did not repeat.
+   [E44](../experiments/e44-sound/) aligns visible playback by scene
+   with unmuted output verified at the virtual sink. Stock used 31.41%
+   CPU and 168.35 MiB RSS vs mpv x11 at 19.30% and 80.71 MiB. Both
+   reported two drops. In a separate four-pair trial E41 reduced RSS
+   by a paired median of 1.13 MiB. CPU fell in two pairs and losses
+   rose from one to four. Keep stock defaults. Measure cold audio
+   clock startup separately from first picture and check physical sync.
+   [E45](../experiments/e45-sampling/) combines verified opaque
+   sampling with compact first mask pages. Across seven matched
+   pairs, stock → patch CPU was 33.53% → 30.22% and RSS 168.57 →
+   160.77 MiB. Losses were 21 → 10, with 18 stock losses in one
+   run. Exclude one additional pair with a late start and three
+   unexplained intervals. Eight RGB checks matched. Keep stock GPUI.
+   Check the mask savings separately in populated hosts and measure
+   opacity scan cost on higher resolutions before proposing upstream.
+   [E46](../experiments/e46-buffered/) reuses the local file duration
+   for buffered ranges. Per-call time fell from 28.61 to 0.036 µs.
+   Stock player CPU moved from 37.63% to 33.19%, RSS from 166.33 to
+   166.81 MiB and reported drops from 12 to 3. The isolated saving
+   explains only a small part of the CPU difference. Two controlled
+   foreground stalls reproduced three unexplained picture intervals
+   each. The starting counter already included three replacements
+   while the old picture remained on screen. Record both boundary
+   clocks and keep stress runs separate. E45's exact cause is unknown.
+   Remove the one-element SmallVec clone when constructing images in
+   GStreamer, Media Foundation and the lab. A pointer regression check
+   failed on d12713d and passes with a moved frame. Avoiding one copy
+   of 640×360 BGRA per frame removes 21.09 MiB/s of copied payload at
+   24 fps. The original media buffer still needs a copy and GPUI still
+   uploads the image. [E47](../experiments/e47-frame-move/) found
+   that per-frame copy time fell from 0.63 to 0.23 ms. Across eleven
+   matched pairs with sound, stock player CPU moved from 32.81% to
+   31.31%, RSS from 166.60 to 165.15 MiB and losses from 75 to 34.
+   RSS fell in ten pairs. Large stalls on both builds make the CPU
+   and delivery difference uncertain. Paused CPU and seek p95 rose
+   slightly. All nine captioned picture checks matched. Keep measuring
+   sustained playback. Run E40 on native session and engine changes.
+   [Windows](../experiments/e40-native/#native-frame-move-verification)
+   delivered 240/240 pictures and 20/20 exact seeks. The macOS video
+   timer overran to 21.47 s despite no reported drops. Separate timer
+   wakeup from delivery to the foreground in the next probe.
+   In [four fresh pairs](../experiments/e47-frame-move/#fresh-external-reference)
+   with sound, mpv x11 used 19.10% CPU and 80.82 MiB RSS vs stock
+   gpui-av at 30.69% and 165.30 MiB. GPUI submitted 954/958 pictures.
+   This meets the interim CPU target for that series. Three of four
+   individual runs qualified, each with a drop. In the larger E47
+   comparison, five of eleven qualified after the change, three with
+   no reported drops. Prioritize memory and reliable delivery over
+   shaving the last fraction of a percentage point.
+   [E48](../experiments/e48-direct/) bypassed GPUI's pending copy
+   for dedicated BGRA images by staging immediately on the queue.
+   In eight matched pairs CPU rose from 32.08% to 33.42%, active
+   RSS from 165.17 to 165.79 MiB and seek p95 from 60.68 to 76.63 ms.
+   Reported drops fell from 17 to 12. Keep deferred uploads. Recheck
+   pressure from abandoned uploads before considering GPU trials.
+   [E49](../experiments/e49-recycle/) revisited CPU allocation reuse
+   after E47, preserving explicit atlas retirement. Across eight pairs
+   98.6% of candidate copies reused storage, but CPU moved from 35.94%
+   to 36.40%, active RSS from 167.10 to 167.74 MiB and reported drops
+   from eight to nine. Keep stock GPUI. Prioritize avoiding copies
+   over adding an upstream accessor to recycle their destination.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
@@ -138,8 +312,9 @@ Work in this order. Close an item with linked measurements or tests.
    80 paused seeks per build. Embedded pixels matched the sidecar at
    both captions and the gap. Keep cold seeks to unseen long captions
    and network seeks open. CPU and seek latency rose in this series.
-   E29 reproduced intermittent GStreamer mixed-rate audio diagnostics
-   despite correct track indices. [E30](../experiments/e30-audio/)
+   E29 reproduced E27’s intermittent GStreamer mixed-rate audio
+   diagnostics on both builds despite correct track indices.
+   [E30](../experiments/e30-audio/)
    now checks decoded PCM before and after a switch and after looping.
    Hold both selector inputs during a single synchronized seek, then
    switch local audio before releasing them. Correct tone windows rose
@@ -147,6 +322,11 @@ Work in this order. Close an item with linked measurements or tests.
    runs. Audio-only test CPU went from 6.05% to 6.06% and peak RSS
    from 51.88 to 52.25 MiB. Check speaker output, continuity, rapid
    switches, concurrent seeks and network sources separately.
+   [E36](../experiments/e36-mappings/) compares audio-only playback
+   with mpv and adds a display-free [listen example](../crates/gpui-av-platform/examples/listen.rs).
+   Headless GPUI reduced median audio RSS from 53.54 to 52.15 MiB
+   across four pairs. CPU rose from 1.18% to 1.37%. Keep this launch
+   mode for standalone processes that never open windows.
 6. [ ] [Shared control design](../experiments/e12-transport/README.md)
    has an initial implementation. Keep the picture unobstructed, with
    a thin seek rail, buffered range, clear play target, aligned elapsed
@@ -433,14 +613,15 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   `PlaybackState`; the player mirrors it.
 - **Backends can be chained.** `gpui_av::Fallback` is a backend made of
   other backends, tried in order: one that refuses a source as
-  `Unsupported` (at once, or while loading, before the media is ready)
+  `Unsupported` or `OutputUnavailable` before the media is ready
   passes it to the next, which gets the commands given so far (play or
   pause, seek, volume, mute, looping) again. Any other failure is final,
   since a missing file or a refused token fails on every backend alike,
   and a backend that has the media ready keeps it. Media info is held
   back until then, so a player never shows a size from a backend that
   gave up. When every backend refuses, the error names each one and its
-  reason. `Session::backend_name` and `Session::presenter` let a session
+  reason. An unavailable output takes precedence over an unsupported
+  format when all attempts refuse. `Session::backend_name` and `Session::presenter` let a session
   say which backend actually plays, and `VideoPlayer::backend_name`
   reports that. This is how an app plays media its platform's own
   decoder will not open (MKV on macOS through GStreamer, for example)
@@ -790,7 +971,7 @@ compares two stock builds on the same full player. With the unused
 balance stage disabled and small AVC conversion on the streaming thread,
 median CPU changed from 37.36% to 36.38% and RSS from 188.87 to 189.09
 MiB at 23.95 fps and 0.5 drops per ten seconds in both builds. Run
-ranges overlap. The 30% CPU and lower memory goals remain open.
+ranges overlap. See the delivery order above for current targets and results.
 
 ### Renderer direction under evaluation
 

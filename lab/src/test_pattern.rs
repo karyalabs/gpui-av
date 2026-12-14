@@ -21,7 +21,6 @@ use gpui_av::{
     Source, Stats,
 };
 use image::{Frame, RgbaImage};
-use smallvec::SmallVec;
 use web_time::Instant;
 
 /// The pattern is drawn this wide at most and stretched to its nominal
@@ -431,10 +430,7 @@ impl Session for PatternSession {
         let frame = self.pattern.frame_at(position);
         let previous = self.shown.as_ref().map(|(shown, _)| *shown);
         if previous != Some(frame) {
-            let image = Arc::new(RenderImage::new(SmallVec::from_elem(
-                Frame::new(self.pattern.render(frame)),
-                1,
-            )));
+            let image = Arc::new(RenderImage::new([Frame::new(self.pattern.render(frame))]));
             if let Some((_, old)) = self.shown.replace((frame, image)) {
                 // Frees the old frame's texture; without this every frame
                 // would stay in GPUI's atlas.

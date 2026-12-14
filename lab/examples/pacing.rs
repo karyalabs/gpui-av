@@ -18,7 +18,46 @@ mod memory;
 #[path = "../src/metrics.rs"]
 mod metrics;
 
+// E38 keeps the entire 800×530 player laid out, including its controls.
+// Only the host knows which content is hidden behind its opaque panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Open,
+    Covered,
+    Clipped,
+}
+
+impl Panel {
+    fn wrap(self, controls: Entity<gpui_av_player::PlayerView>) -> gpui::AnyElement {
+        let player = div().absolute().w(px(800.)).h(px(530.)).child(controls);
+        let content = match self {
+            Self::Open | Self::Covered => player,
+            Self::Clipped => div()
+                .absolute()
+                .top(px(225.))
+                .bottom_0()
+                .w_full()
+                .overflow_hidden()
+                .child(player.top(px(-225.))),
+        };
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .children((self != Self::Open).then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .w_full()
+                    .h(px(225.))
+                    .bg(rgb(0x25425e))
+            }))
+            .into_any_element()
+    }
+}
+
 struct Embedded {
+    panel: Option<Panel>,
     player: Entity<VideoPlayer>,
     renders: u64,
     overlay: bool,
@@ -34,6 +73,9 @@ impl Render for Embedded {
             return div().size_full().into_any_element();
         }
         if let Some(controls) = &self.controls {
+            if let Some(panel) = self.panel {
+                return panel.wrap(controls.clone());
+            }
             return controls.clone().into_any_element();
         }
         if self.blank_bar {
@@ -84,6 +126,20 @@ fn main() {
         let mode = std::env::args_os()
             .nth(2)
             .and_then(|s| s.into_string().ok());
+        let panel_name = (mode.as_deref() == Some("--occlusion")).then(|| {
+            std::env::args()
+                .nth(3)
+                .expect("pass open, covered or clipped")
+        });
+        let panel = panel_name.as_deref().map(|name| match name {
+            "open" => Panel::Open,
+            "covered" => Panel::Covered,
+            "clipped" => Panel::Clipped,
+            _ => panic!("unknown panel"),
+        });
+        let panel_pixels =
+            panel.is_some() && std::env::args().nth(4).as_deref() == Some("--pixels");
+        let resume = mode.as_deref() == Some("--resume");
         let bursts = mode.as_deref() == Some("--seek-bursts");
         let captions = mode.as_deref() == Some("--captions");
         // E29 pixel check only. Pair paused embedded captions with
@@ -94,7 +150,18 @@ fn main() {
             .map(|path| {
                 gpui_av::Subtitles::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
             });
-        let lifecycle = captions || bursts || mode.as_deref() == Some("--lifecycle");
+        // E40 reads these rows even if the process fails during a later phase.
+        let probe = mode.as_deref() == Some("--probe-lifecycle");
+        let with_sound = mode.as_deref() == Some("--lifecycle-with-sound");
+        let boundary_stall = mode.as_deref() == Some("--boundary-stall");
+        let lifecycle = with_sound
+            || boundary_stall
+            || probe
+            || resume
+            || panel.is_some()
+            || captions
+            || bursts
+            || mode.as_deref() == Some("--lifecycle");
         let profile = matches!(mode.as_deref(), Some("--profile" | "--profile-blank"));
         let controls = mode.as_deref() == Some("--profile")
             || lifecycle
@@ -117,9 +184,16 @@ fn main() {
             move |_, cx| {
                 let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
                 player.update(cx, |player, cx| {
-                    player.set_muted(true, cx);
+                    player.set_muted(!with_sound, cx);
                     if captions {
                         player.select_text_track(Some(0));
+                    }
+                    if panel.is_some() {
+                        let track = gpui_av::Subtitles::parse(
+                            "WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nBig Buck Bunny\n",
+                        )
+                        .unwrap();
+                        player.set_subtitles(Some(track), cx);
                     }
                     player.play();
                 });
@@ -131,6 +205,7 @@ fn main() {
                 cx.new(|cx| {
                     cx.observe(&player, |_, _, cx| cx.notify()).detach();
                     Embedded {
+                        panel,
                         player,
                         controls,
                         renders: 0,
@@ -169,13 +244,67 @@ fn main() {
                         .await;
                 }
                 let first = started.elapsed().as_secs_f64() * 1000.;
-                cx.background_executor().timer(Duration::from_secs(3)).await;
+                if with_sound || boundary_stall {
+                    // The first picture can precede the audio device clock by seconds.
+                    while view.read_with(cx, snapshot).1.last_frame_pts < Some(Duration::from_secs(3)) {
+                        assert!(warmup.elapsed() < Duration::from_secs(15), "video clock stalled");
+                        cx.background_executor().timer(Duration::from_millis(5)).await;
+                    }
+                } else {
+                    cx.background_executor().timer(Duration::from_secs(3)).await;
+                }
                 Some(first)
             } else {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 None
             };
+            if panel_pixels {
+                let player = view.read_with(cx, |v, _| v.player.clone());
+                let target = Duration::from_secs(4);
+                player.update(cx, |p, _| {
+                    p.pause();
+                    p.seek(target);
+                });
+                for _ in 0..500 {
+                    if player.read_with(cx, |p, _| {
+                        p.state() == &PlaybackState::Paused
+                            && p.stats().last_frame_pts == Some(target)
+                    }) {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(10))
+                        .await;
+                }
+                for stage in ["caption", "plain"] {
+                    if stage == "plain" {
+                        player.update(cx, |p, cx| p.set_subtitles(None, cx));
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(300))
+                        .await;
+                    player.read_with(cx, |p, _| {
+                        assert_eq!(p.state(), &PlaybackState::Paused);
+                        assert_eq!(p.stats().last_frame_pts, Some(target));
+                    });
+                    println!("{stage}");
+                    cx.background_executor()
+                        .timer(Duration::from_millis(900))
+                        .await;
+                }
+                cx.update(|cx| cx.quit());
+                return;
+            }
+            // E46 diagnostic only. Keep streaming while the foreground
+            // cannot paint, immediately before the starting snapshot.
+            let boundary = boundary_stall.then(|| {
+                let (_, stats, clock, _) = view.read_with(cx, snapshot);
+                std::thread::sleep(Duration::from_millis(180));
+                (stats, clock)
+            });
+            let read_start = Instant::now();
             let (renders, start, position, backend) = view.read_with(cx, snapshot);
+            let start_read = read_start.elapsed();
             assert!(start.frames_presented > 0, "no picture after warmup");
             if captions {
                 view.read_with(cx, |v, cx| captions::check(v.player.read(cx), "Orchard"));
@@ -191,7 +320,9 @@ fn main() {
             let server_percent = server_cpu()
                 .zip(server_start)
                 .map(|(end, start)| (end - start) * 100. / elapsed);
+            let read_end = Instant::now();
             let (end_renders, end, end_position, _) = view.read_with(cx, snapshot);
+            let end_read = read_end.elapsed();
             let shown = end.frames_presented - start.frames_presented;
             assert!(shown > 0 && end_position > position, "playback stalled");
             let mut row = json!({
@@ -205,12 +336,29 @@ fn main() {
                 "rss_mib": metrics::resident_memory().map(|bytes| bytes as f64 / 1048576.),
                 "renders": (!controls).then_some(end_renders - renders),
                 "presented": shown,
+                "start_clock_ns": position.as_nanos(),
+                "end_clock_ns": end_position.as_nanos(),
+                "start_read_ns": start_read.as_nanos(),
+                "end_read_ns": end_read.as_nanos(),
+                "start_picture_ns": start.last_frame_pts.map(|pts| pts.as_nanos()),
+                "end_picture_ns": end.last_frame_pts.map(|pts| pts.as_nanos()),
                 "dropped": end.frames_dropped - start.frames_dropped,
                 "unmounted": end.frames_unmounted - start.frames_unmounted,
                 "video_fps": shown as f64 / elapsed,
                 "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),
             });
+            if let Some((prior, clock)) = boundary {
+                row["boundary"] = json!({
+                    "prior_clock_ns": clock.as_nanos(),
+                    "prior_picture_ns": prior.last_frame_pts.map(|pts| pts.as_nanos()),
+                    "submitted": start.frames_presented - prior.frames_presented,
+                    "reported_drops": start.frames_dropped - prior.frames_dropped,
+                });
+            }
+            if let Some(name) = panel_name {
+                row["panel"] = json!(name);
+            }
             if let Some(active) = memory::snapshot() {
                 row["active_memory"] = active;
             }
@@ -274,6 +422,9 @@ fn main() {
             }
             if lifecycle {
                 row["first_picture_ms"] = json!(first_picture_ms);
+                if probe {
+                    checkpoint("active", &row);
+                }
                 let player = view.read_with(cx, |v, _| v.player.clone());
                 let ms = Duration::from_millis;
                 if captions {
@@ -299,6 +450,9 @@ fn main() {
                     assert_eq!(p.state(), &PlaybackState::Paused);
                     assert!(p.position().abs_diff(still) < ms(100));
                 });
+                if probe {
+                    checkpoint("paused", &row);
+                }
                 let done = std::rc::Rc::new(std::cell::Cell::new(None));
                 let events = cx.update(|cx| {
                     cx.subscribe(&player, {
@@ -315,6 +469,7 @@ fn main() {
                 let mut offsets = Vec::new();
                 let mut cpu_samples = Vec::new();
                 let mut seek_captions = Vec::new();
+                let mut resumes = Vec::new();
                 let before_seeks = player.read_with(cx, |p, _| p.stats());
                 for offset in [4, 12, 2, 10, 7, 1, 11, 5, 9, 3].repeat(2) {
                     let target = Duration::from_secs(offset);
@@ -345,12 +500,28 @@ fn main() {
                         {
                             break;
                         }
-                        assert!(
-                            start.elapsed() < ms(3000),
-                            "paused seek stalled at {offset}, event {:?}, stats {:?}",
-                            done.get(),
-                            player.read_with(cx, |p, _| p.stats())
-                        );
+                        if start.elapsed() >= ms(3000) {
+                            let (pos, state, stats) = player
+                                .read_with(cx, |p, _| (p.position(), p.state().clone(), p.stats()));
+                            if probe {
+                                row["seek_failure"] = json!({
+                                    "completed": seeks.len(),
+                                    "target_seconds": offset,
+                                    "event_seconds": done.get().map(|t| t.as_secs_f64()),
+                                    "position_seconds": pos.as_secs_f64(),
+                                    "new_frames": stats.frames_presented.saturating_sub(before),
+                                    "picture_seconds": stats.last_frame_pts.map(|t| t.as_secs_f64()),
+                                    "paused": state == PlaybackState::Paused,
+                                });
+                                checkpoint("seek_timeout", &row);
+                                cx.update(|cx| cx.quit());
+                                return;
+                            }
+                            panic!(
+                                "paused seek stalled at {offset}, event {:?}, stats {stats:?}",
+                                done.get()
+                            );
+                        }
                         cx.background_executor().timer(ms(5)).await;
                     }
                     seeks.push(start.elapsed().as_secs_f64() * 1000.);
@@ -361,6 +532,43 @@ fn main() {
                     }));
                     cx.background_executor().timer(ms(50)).await;
                     cpu_samples.push((metrics::cpu_time().unwrap() - cpu).as_secs_f64() * 1000.);
+                    if resume {
+                        // E39. Resume from the displayed preroll until at least
+                        // three newer pictures arrive. Preserve any late frames.
+                        let first = player.read_with(cx, |p, _| p.stats());
+                        assert_eq!(first.last_frame_pts, Some(target));
+                        let cpu = metrics::cpu_time().unwrap();
+                        let start = Instant::now();
+                        player.update(cx, |p, _| p.play());
+                        let mut first_ms = None;
+                        loop {
+                            let count = player.read_with(cx, |p, _| p.stats().frames_presented)
+                                - first.frames_presented;
+                            if count > 0 {
+                                first_ms
+                                    .get_or_insert_with(|| start.elapsed().as_secs_f64() * 1000.);
+                            }
+                            if count >= 3 {
+                                break;
+                            }
+                            assert!(start.elapsed() < ms(3000), "stalled after resume");
+                            cx.background_executor().timer(ms(5)).await;
+                        }
+                        player.update(cx, |p, _| p.pause());
+                        cx.background_executor().timer(ms(100)).await;
+                        let end = player.read_with(cx, |p, _| {
+                            assert_eq!(p.state(), &PlaybackState::Paused);
+                            p.stats()
+                        });
+                        resumes.push(json!({
+                            "start_ns": target.as_nanos(),
+                            "end_ns": end.last_frame_pts.unwrap().as_nanos(),
+                            "first_ms": first_ms,
+                            "cpu_ms": (metrics::cpu_time().unwrap() - cpu).as_secs_f64() * 1000.,
+                            "presented": end.frames_presented - first.frames_presented,
+                            "dropped": end.frames_dropped - first.frames_dropped,
+                        }));
+                    }
                     if captions {
                         seek_captions.push(player.read_with(cx, |p, _| {
                             assert_eq!(p.state(), &PlaybackState::Paused);
@@ -390,6 +598,11 @@ fn main() {
                     row["seek_captions"] = json!(seek_captions);
                 }
                 let after_seeks = player.read_with(cx, |p, _| p.stats());
+                if resume {
+                    row["resumes"] = json!(resumes);
+                    row["total_presented"] = json!(after_seeks.frames_presented);
+                    row["total_dropped"] = json!(after_seeks.frames_dropped);
+                }
                 row["seek_count_per_update"] = json!(if bursts { 6 } else { 1 });
                 row["seek_commands_ms"] = json!(commands);
                 row["seek_cpu_ms"] = json!(cpu_samples);
@@ -402,6 +615,24 @@ fn main() {
                 row["seek_samples_ms"] = json!(seeks);
                 seeks.sort_by(f64::total_cmp);
                 row["seek_p95_ms"] = json!(seeks[18]);
+                if probe {
+                    checkpoint("seeked", &row);
+                }
+                // E46. Run only after the playback, idle and seek measurements.
+                if std::env::var_os("GPUI_AV_BUFFER_PROBE").is_some() {
+                    row["buffer_probe"] = player.read_with(cx, |p, _| {
+                        let expected = Duration::ZERO..p.duration().expect("finite local file");
+                        let count = 10_000;
+                        let cpu = metrics::cpu_time().unwrap();
+                        let wall = Instant::now();
+                        for _ in 0..count {
+                            assert_eq!(std::hint::black_box(p.buffered()), std::slice::from_ref(&expected));
+                        }
+                        let elapsed = wall.elapsed();
+                        let used = metrics::cpu_time().unwrap() - cpu;
+                        json!({"calls": count, "elapsed_ns": elapsed.as_nanos(), "cpu_ns": used.as_nanos()})
+                    });
+                }
                 drop(events);
                 let weak = player.downgrade();
                 drop(player);
@@ -424,4 +655,16 @@ fn main() {
         })
         .detach();
     });
+}
+
+fn checkpoint(phase: &str, metrics: &serde_json::Value) {
+    use std::io::Write;
+    let mut output = std::io::stdout().lock();
+    writeln!(
+        output,
+        "{}",
+        json!({"checkpoint": phase, "metrics": metrics})
+    )
+    .unwrap();
+    output.flush().unwrap();
 }

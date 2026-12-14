@@ -39,7 +39,7 @@ class PrepareRenderer(unittest.TestCase):
             self.assertEqual((dest / "LICENSE-APACHE").read_bytes(), (ROOT / "patches/LICENSE-APACHE").read_bytes())
 
     def test_variants_select_only_requested_changes(self):
-        for name in ("compact", "simple", "combined"):
+        for name in ("compact", "simple", "combined", "painter"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 dest = Path(tmp) / "gpui renderer"
                 subprocess.run([sys.executable, ROOT / "scripts/prepare-gpui.py",
@@ -47,9 +47,12 @@ class PrepareRenderer(unittest.TestCase):
                 atlas = (dest / "src/wgpu_atlas.rs").read_text()
                 shader = (dest / "src/shaders.wgsl").read_text()
                 renderer = (dest / "src/wgpu_renderer.rs").read_text()
-                self.assertEqual("start small mask atlases" in atlas, name != "simple")
-                self.assertEqual("fs_plain_sprite" in shader, name != "compact")
-                self.assertEqual("pipelines.plain_sprites" in renderer, name != "compact")
+                self.assertEqual("start small mask atlases" in atlas, name in ("compact", "combined"))
+                self.assertEqual("fs_plain_sprite" in shader, name in ("simple", "combined"))
+                self.assertEqual("pipelines.plain_sprites" in renderer, name in ("simple", "combined"))
+                self.assertEqual("ensure_depth_texture" in renderer, name != "painter")
+                self.assertEqual("vs_opaque_quad" in shader, name != "painter")
+                self.assertEqual("is_opaque_rectangle" in shader, name != "painter")
                 self.assertNotIn("self.storage.spare", atlas)
                 self.assertEqual((dest / "LICENSE-APACHE").read_bytes(),
                                  (ROOT / "patches/LICENSE-APACHE").read_bytes())

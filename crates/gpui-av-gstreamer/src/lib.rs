@@ -191,7 +191,7 @@ mod native {
         }
     }
 
-    fn file_uri(api: &Api, path: &Path) -> Result<String, Error> {
+    pub(crate) fn file_uri(api: &Api, path: &Path) -> Result<String, Error> {
         let path = path.to_str().ok_or_else(|| {
             Error::new(ErrorKind::Unsupported, "the file's path is not valid UTF-8")
         })?;

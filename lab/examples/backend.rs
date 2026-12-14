@@ -1,5 +1,6 @@
 //! Measure a running decoder without a window. Use a local file longer than 15 s.
 //! The default keeps video decoding. --audio opens only the sound track.
+//! --audio-output also unmutes the sound. E43 uses a private virtual sink.
 use gpui::{App, AppContext};
 use gpui_av::{PlaybackState, PlayerEvent, Source, VideoPlayer};
 use serde_json::json;
@@ -22,7 +23,10 @@ fn rss() -> f64 {
 
 fn main() {
     let path = std::env::args_os().nth(1).expect("pass a file");
-    let audio = std::env::args().nth(2).as_deref() == Some("--audio");
+    let audio = matches!(
+        std::env::args().nth(2).as_deref(),
+        Some("--audio" | "--probe-audio" | "--audio-output")
+    );
     gpui_platform::application().run(move |cx| measure(path, audio, cx));
 }
 
@@ -48,7 +52,10 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         }
     });
     player.update(cx, |p, cx| {
-        p.set_muted(true, cx);
+        p.set_muted(
+            std::env::args().nth(2).as_deref() != Some("--audio-output"),
+            cx,
+        );
         if captions {
             p.select_text_track(Some(0));
         }
@@ -56,6 +63,34 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let wait = |ms| Duration::from_millis(ms);
+        if audio && std::env::args().nth(2).as_deref() == Some("--probe-audio") {
+            // Initializing a fallback can block while the system builds
+            // its plugin registry. Never count this as active playback.
+            loop {
+                let (backend, state) =
+                    player.read_with(cx, |p, _| (p.backend_name(), p.state().clone()));
+                let failure = match state {
+                    PlaybackState::Failed(error) => format!("{:?}", error.kind()),
+                    _ if started.elapsed() >= wait(20000) => "StartupTimeout".to_string(),
+                    PlaybackState::Playing if playing.get().is_some() => break,
+                    _ => {
+                        cx.background_executor().timer(wait(20)).await;
+                        continue;
+                    }
+                };
+                println!(
+                    "{}",
+                    json!({
+                        "backend": backend,
+                        "audio": true,
+                        "open_failure": failure,
+                        "elapsed_ms": started.elapsed().as_millis(),
+                    })
+                );
+                cx.update(|cx| cx.quit());
+                return;
+            }
+        }
         cx.background_executor().timer(wait(3000)).await;
         let snapshot = |p: &VideoPlayer, _: &App| {
             assert_eq!(p.state(), &PlaybackState::Playing);
@@ -84,7 +119,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         cx.background_executor().timer(wait(250)).await;
         let paused = player.read_with(cx, |p, _| p.position());
         let cpu = metrics::cpu_time().unwrap();
-        let switches = captions.then(captions::switches).flatten();
+        let switches = (captions || audio).then(captions::switches).flatten();
         let idle = Instant::now();
         cx.background_executor().timer(wait(2000)).await;
         let idle_cpu =
@@ -129,7 +164,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
             "seek_ms":latency.as_secs_f64()*1000.,
             "paused_cpu_percent": idle_cpu*100.
         });
-        if captions {
+        if captions || audio {
             result["paused_switches"] = json!(switches);
         }
         if let Some(active) = memory {

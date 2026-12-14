@@ -1,0 +1,84 @@
+--- a/gpui-pre-0.3.16/src/assets.rs
++++ b/gpui-pre-0.3.16/src/assets.rs
+@@ -58,4 +58,10 @@
+
+ impl RenderImage {
++    /// Return the owned frames, for example to reuse a video buffer.
++    /// Added by gpui-av contributors for the E17 experiment.
++    pub fn into_frames(self) -> SmallVec<[Frame; 1]> {
++        self.data
++    }
++
+     /// Create a new image from the given data.
+     pub fn new(data: impl Into<SmallVec<[Frame; 1]>>) -> Self {
+--- a/crates/gpui-av-gstreamer/src/pipeline.rs
++++ b/crates/gpui-av-gstreamer/src/pipeline.rs
+@@ -145,6 +145,8 @@
+ pub(crate) struct Shared {
+     events: gpui_av::EventSink,
+     pub latest: Mutex<Inbox>,
++    pub spare: Mutex<Option<Vec<u8>>>,
++    pub reused: AtomicU64,
+     pub replacements: Replacements,
+     #[cfg(feature = "planar")]
+     converter: Mutex<Option<Box<crate::planar::Converter>>>,
+@@ -477,6 +479,8 @@
+             let shared = Arc::new(Shared {
+                 events,
+                 latest: Mutex::default(),
++                spare: Mutex::default(),
++                reused: AtomicU64::new(0),
+                 replacements: Replacements::default(),
+                 #[cfg(feature = "planar")]
+                 converter: Mutex::default(),
+@@ -1558,7 +1562,16 @@
+             0
+         };
+         let pixels = if stride == row {
+-            bytes.get(..row * height as usize).map(<[u8]>::to_vec)
++            bytes.get(..row * height as usize).map(|data| {
++                let spare = _shared.spare.try_lock().ok().and_then(|mut slot| slot.take());
++                if let Some(mut pixels) = spare.filter(|p| p.len() == data.len()) {
++                    pixels.copy_from_slice(data);
++                    _shared.reused.fetch_add(1, Ordering::Relaxed);
++                    pixels
++                } else {
++                    data.to_vec()
++                }
++            })
+         } else if stride > row {
+             let mut pixels = Vec::with_capacity(row * height as usize);
+             for line in bytes.chunks_exact(stride).take(height as usize) {
+--- a/crates/gpui-av-gstreamer/src/session.rs
++++ b/crates/gpui-av-gstreamer/src/session.rs
+@@ -609,10 +609,19 @@
+     }
+
+     fn retire(&mut self, window: &mut Window) {
+-        if let Some(image) = self.uploaded.take()
+-            && let Err(error) = window.drop_image(image)
++        let Some(image) = self.uploaded.take() else { return };
++        if let Err(error) = window.drop_image(image.clone()) {
++            log(&format!("could not free a frame: {error}"));
++            return;
++        }
++        // The previous picture must have no other readers. Cap spare
++        // capacity at 1 MiB per session, including when playback pauses.
++        if let Ok(image) = std::sync::Arc::try_unwrap(image)
++            && let Some(frame) = image.into_frames().pop()
++            && let Ok(mut spare) = self.pipeline.shared.spare.try_lock()
+         {
+-            log(&format!("could not free a frame: {error}"));
++            let pixels = frame.into_buffer().into_raw();
++            *spare = (pixels.capacity() <= 1024 * 1024).then_some(pixels);
+         }
+     }
+ }
+@@ -910,6 +919,7 @@
+         }
+         let inner = self.inner.borrow();
+         let shared = &inner.pipeline.shared;
++        log(&format!("{} reuses", shared.reused.load(Ordering::Relaxed)));
+         let copies = shared.copies.load(Ordering::Relaxed);
+         let copy = Duration::from_nanos(shared.copy_nanos.load(Ordering::Relaxed));
+         let per_frame =

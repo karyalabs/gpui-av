@@ -589,6 +589,11 @@ impl Render for PlayerView {
             return div().id("player").w_full();
         }
         let status = match player.state() {
+            PlaybackState::Failed(error)
+                if error.kind() == gpui_av::ErrorKind::OutputUnavailable =>
+            {
+                Some("Playback output unavailable. Check your device.".into())
+            }
             PlaybackState::Failed(error) => {
                 Some(format!("Cannot play this media ({:?})", error.kind()))
             }

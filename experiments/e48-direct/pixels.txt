@@ -1,0 +1,3 @@
+('--pattern', '--dedicated') RGB SHA-256 5b5e1fc38597956570be16ac5adfdf41aecb51bfcbcb194b6a4f60fd666a2efd changed channels 0
+('--pattern', '--dedicated', '--grayscale') RGB SHA-256 57a2b2201c11334e46d900ca66277642693837ca56e16e5bf2e99ee447e8a0b5 changed channels 0
+('--pattern', '--dedicated', '--layers') RGB SHA-256 7c6d004957bd35c326c8242a0e24e92e37e801317abb8ccc757c489c30afea0b changed channels 0
