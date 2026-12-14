@@ -86,6 +86,14 @@ fn main() {
             .and_then(|s| s.into_string().ok());
         let bursts = mode.as_deref() == Some("--seek-bursts");
         let captions = mode.as_deref() == Some("--captions");
+        // E29 pixel check only. Pair paused embedded captions with
+        // the equivalent sidecar and an empty track on the same picture.
+        let reference = captions
+            .then(|| std::env::args_os().nth(3))
+            .flatten()
+            .map(|path| {
+                gpui_av::Subtitles::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+            });
         let lifecycle = captions || bursts || mode.as_deref() == Some("--lifecycle");
         let profile = matches!(mode.as_deref(), Some("--profile" | "--profile-blank"));
         let controls = mode.as_deref() == Some("--profile")
@@ -306,6 +314,7 @@ fn main() {
                 let mut commands = Vec::new();
                 let mut offsets = Vec::new();
                 let mut cpu_samples = Vec::new();
+                let mut seek_captions = Vec::new();
                 let before_seeks = player.read_with(cx, |p, _| p.stats());
                 for offset in [4, 12, 2, 10, 7, 1, 11, 5, 9, 3].repeat(2) {
                     let target = Duration::from_secs(offset);
@@ -352,6 +361,33 @@ fn main() {
                     }));
                     cx.background_executor().timer(ms(50)).await;
                     cpu_samples.push((metrics::cpu_time().unwrap() - cpu).as_secs_f64() * 1000.);
+                    if captions {
+                        seek_captions.push(player.read_with(cx, |p, _| {
+                            assert_eq!(p.state(), &PlaybackState::Paused);
+                            json!({"seconds": offset, "text": p.text().as_deref()})
+                        }));
+                    }
+                    if let Some(reference) = &reference
+                        && seeks.len() <= 5
+                        && matches!(offset, 4 | 12 | 7)
+                    {
+                        for (stage, subtitles) in [
+                            ("embedded", None),
+                            ("sidecar", Some(reference.clone())),
+                            ("empty", Some(gpui_av::Subtitles::default())),
+                        ] {
+                            if subtitles.is_some() {
+                                player.update(cx, |p, cx| p.set_subtitles(subtitles, cx));
+                            }
+                            cx.background_executor().timer(ms(200)).await;
+                            println!("{}", json!({"stage":stage, "seconds":offset}));
+                            cx.background_executor().timer(ms(600)).await;
+                        }
+                        player.update(cx, |p, cx| p.set_subtitles(None, cx));
+                    }
+                }
+                if captions {
+                    row["seek_captions"] = json!(seek_captions);
                 }
                 let after_seeks = player.read_with(cx, |p, _| p.stats());
                 row["seek_count_per_update"] = json!(if bursts { 6 } else { 1 });

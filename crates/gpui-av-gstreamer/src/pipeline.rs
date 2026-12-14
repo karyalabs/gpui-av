@@ -716,13 +716,17 @@ impl Pipeline {
 
     /// The next cue the text sink has, if any: its text (markup removed),
     /// start and end.
-    pub fn take_cue(&self) -> Option<(String, Option<Duration>, Option<Duration>)> {
+    pub fn take_cue(&self, preroll: bool) -> Option<(String, Option<Duration>, Option<Duration>)> {
         let sink = self.text_sink.as_ref()?;
         let gst = &self.api.gst;
         // SAFETY: a valid appsink; the sample and its buffer are ours until
         // unreferenced, and the mapped bytes are read only while mapped.
         unsafe {
-            let sample = (self.api.app.gst_app_sink_try_pull_sample)(sink.0, 0);
+            let sample = if preroll {
+                (self.api.app.gst_app_sink_try_pull_preroll)(sink.0, 0)
+            } else {
+                (self.api.app.gst_app_sink_try_pull_sample)(sink.0, 0)
+            };
             if sample.is_null() {
                 return None;
             }
