@@ -38,6 +38,22 @@ class PrepareRenderer(unittest.TestCase):
             self.assertIn("textureSampleLevel(t_sprite, s_sprite, input.tile_position, 0.0)", shader)
             self.assertEqual((dest / "LICENSE-APACHE").read_bytes(), (ROOT / "patches/LICENSE-APACHE").read_bytes())
 
+    def test_variants_select_only_requested_changes(self):
+        for name in ("compact", "simple", "combined"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "gpui renderer"
+                subprocess.run([sys.executable, ROOT / "scripts/prepare-gpui.py",
+                                "--offline", "--variant", name, dest], check=True)
+                atlas = (dest / "src/wgpu_atlas.rs").read_text()
+                shader = (dest / "src/shaders.wgsl").read_text()
+                renderer = (dest / "src/wgpu_renderer.rs").read_text()
+                self.assertEqual("start small mask atlases" in atlas, name != "simple")
+                self.assertEqual("fs_plain_sprite" in shader, name != "compact")
+                self.assertEqual("pipelines.plain_sprites" in renderer, name != "compact")
+                self.assertNotIn("self.storage.spare", atlas)
+                self.assertEqual((dest / "LICENSE-APACHE").read_bytes(),
+                                 (ROOT / "patches/LICENSE-APACHE").read_bytes())
+
     def test_build_config_and_overwrite_protection(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "renderer with spaces"

@@ -1,10 +1,21 @@
-# Optional GPUI renderer experiment
+# Optional GPUI renderer experiments
 
-**Most apps should stay on stock GPUI.** This experiment targets
+**Most apps should stay on stock GPUI.** These experiments target
 `gpui-pre-wgpu` 0.3.16, tested on Linux with software Vulkan. The Mac
-Metal renderer, Windows Direct3D and audio playback don't use this path.
-It does not enable HDR or hardware decoding. See the
-[full-player comparison](../experiments/e10-texture-reuse/).
+Metal renderer and Windows Direct3D renderer use different paths.
+The patches leave decoding and audio output alone. They do not enable
+HDR or hardware acceleration.
+
+Choose one `--variant` per directory. The helper defaults to `reuse`
+for existing scripts. The library always builds with stock GPUI unless
+the host chooses an override.
+
+| Variant | Change | Tradeoff |
+| --- | --- | --- |
+| [compact](../experiments/e25-atlas/) | Start small text and icon atlases at 256×256 | Savings shrink when a larger host fills the first page |
+| [simple](../experiments/e24-simple/) | Specialize rendering for plain rectangular images | Extra pipeline memory |
+| [combined](../experiments/e25-atlas/) | Apply compact and simple together | Test font coverage and playback in your own host |
+| [reuse](../experiments/e10-texture-reuse/) | Keep one compatible video texture for reuse | Extra memory while paused, mixed CPU and frame results |
 
 ## Try it locally
 
@@ -12,7 +23,7 @@ From the gpui-av repository, use Python 3.12+ and Git. Pick a new
 destination outside the Cargo registry. No global Cargo config is edited.
 
 ```sh
-python3 scripts/prepare-gpui.py target/video-renderer
+python3 scripts/prepare-gpui.py --variant compact target/video-renderer
 cargo --config target/video-renderer/gpui-av.toml run --release \
   -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4"
 ```
@@ -38,7 +49,7 @@ To go back to the registry build, omit `--config` and build once without
 registry edit or environment variable is needed. The production workspace
 does not include a patch section.
 
-## What changes
+## Texture reuse details
 
 The wgpu atlas allocates dedicated textures for images wider or taller
 than 512 pixels. When one such image is removed while a same-size
