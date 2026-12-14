@@ -124,3 +124,49 @@ only on successful frame copies, in 100 ns units. Uses existing
 Microsoft windows-rs bindings under the MIT or Apache-2.0 license.
 No external source or media copied. Hosted runners can change between
 jobs. Use these runs for functional checks, not speed comparisons.
+
+### Bounded tick results
+
+The [candidate run](https://github.com/karyalabs/gpui-av/actions/runs/49217174265)
+used 2fe2261. [Windows](windows-ticks.jsonl) completed 20/20 paused
+seeks with 20 new pictures and **zero timestamp error** for every
+target. First seek 64.54 ms, p95 76.74 ms. Previously the first seek
+timed out. The same verified 640×360 excerpt and 800×530 controls ran
+for 10.009 s, spanning timestamps 3 to 13 s with 240 submissions.
+No independent Windows drop counter or sync measurement. CPU was
+76.18% and working set 85.36 MiB. First picture took 2,566 ms, paused
+CPU was 0.78% and working set after release 80.78 MiB. A single
+hosted VM is insufficient for a performance claim. mpv gpu-next
+used software decode, 349.84% CPU and 126.32 MiB with 78 renderer
+drops. It missed source cadence. The audio-only failure 0xc00d36fa
+persisted. [macOS](macos-repeat.jsonl) exceeded the time window again
+and mpv closed IPC. No comparable video result there.
+
+To repeat the Windows seek check on the same file, run the probe on
+Windows, redirect stdout to a fresh JSONL file, then run this check
+from the project root with its path. It reads only the GPUI video
+attempt. Inspect audio and mpv errors independently.
+
+```sh
+python - experiments/e40-native/windows-ticks.jsonl <<'PY'
+import json, sys
+rows = [r for r in map(json.loads, open(sys.argv[1], encoding="utf-8"))
+        if r["mode"] == "video" and r["player"] == "gpui"]
+assert len(rows) == 1 and rows[0]["system"] == "Windows"
+assert rows[0]["sample"] == "543a4ad9fef4c9e0004ec9482cb7225c2574b0f889291e8270b1c4d61dbc1ab8"
+assert "error" not in rows[0] and "checkpoint" not in rows[0]
+m = rows[0]["metrics"]
+assert m["backend"] == "mediafoundation" and m["presenter"] == "image"
+assert len(m["seek_samples_ms"]) == 20 and max(m["seek_samples_ms"]) < 3000
+assert m["seek_presented"] == 20 and m["seek_picture_error_ms"] == [0] * 20
+print("All 20 paused seeks delivered exact pictures")
+PY
+```
+
+The [Windows coverage job](https://github.com/karyalabs/gpui-av/actions/runs/49217174242/job/151410201705)
+passed its backend tests. Its three optional coverage steps returned
+errors. Their failure lists match the [previous Windows run](https://github.com/karyalabs/gpui-av/actions/runs/49152420696/job/151202125317).
+Media Foundation could not open HEVC, VP9 or AV1 cases, including
+HDR10 and HLG, and could not create the audio sink for standalone
+AAC and Opus. The fallback run timed out on VP9/Opus WebM.
+A green job does not certify these formats.
