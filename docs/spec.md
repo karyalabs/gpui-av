@@ -133,6 +133,15 @@ Work in this order. Close an item with linked measurements or tests.
    so early arrivals do not replace the current line. Flushing audio
    changes triggered GStreamer diagnostics. Keep playbin's audio switch.
    Check audible transitions, concurrent seeks and streaming separately.
+   [E29](../experiments/e29-preroll/) adds nonblocking text preroll
+   and preserves finite local cues within the existing history on seek.
+   The captioned full-player probe went from 72 missed lines to zero in
+   80 paused seeks per build. Embedded pixels matched the sidecar at
+   both captions and the gap. Keep cold seeks to unseen long captions
+   and network seeks open. CPU and seek latency rose in this series.
+   Investigate intermittent GStreamer audio metadata errors during
+   E27 mixed-rate audio-only track switches and loops. E29 reproduced
+   them on both builds despite correct reported track indices.
 6. [ ] [Shared control design](../experiments/e12-transport/README.md)
    has an initial implementation. Keep the picture unobstructed, with
    a thin seek rail, buffered range, clear play target, aligned elapsed

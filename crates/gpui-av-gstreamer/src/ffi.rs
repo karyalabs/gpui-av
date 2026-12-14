@@ -420,6 +420,7 @@ library!(GstApp {
     ),
     gst_app_sink_pull_sample: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     gst_app_sink_pull_preroll: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    gst_app_sink_try_pull_preroll: unsafe extern "C" fn(*mut c_void, GstClockTime) -> *mut c_void,
     gst_app_sink_try_pull_sample: unsafe extern "C" fn(*mut c_void, GstClockTime) -> *mut c_void,
 });
 
