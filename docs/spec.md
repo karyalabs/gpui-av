@@ -279,6 +279,12 @@ Work in this order. Close an item with linked measurements or tests.
    RSS from 165.17 to 165.79 MiB and seek p95 from 60.68 to 76.63 ms.
    Reported drops fell from 17 to 12. Keep deferred uploads. Recheck
    pressure from abandoned uploads before considering GPU trials.
+   [E49](../experiments/e49-recycle/) revisited CPU allocation reuse
+   after E47, preserving explicit atlas retirement. Across eight pairs
+   98.6% of candidate copies reused storage, but CPU moved from 35.94%
+   to 36.40%, active RSS from 167.10 to 167.74 MiB and reported drops
+   from eight to nine. Keep stock GPUI. Prioritize avoiding copies
+   over adding an upstream accessor to recycle their destination.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

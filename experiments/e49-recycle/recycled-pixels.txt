@@ -1,0 +1,2 @@
+gpui-av-gstreamer: 331 reuses
+gpui-av-gstreamer: 339 frames copied at 0.19 ms each; 334 drawn, 0.21 ms each in paint_image
