@@ -74,7 +74,16 @@ Work in this order. Close an item with linked measurements or tests.
    compared a second pipeline for verified opaque images. Median CPU
    fell from 37.05% to 36.18% pooled across eight pairs, but the repeat
    lost on CPU and RSS rose from 170.35 to 171.91 MiB overall. Keep
-   stock blending. Profile presentation and memory residency next.
+   stock blending. [E20](../experiments/e20-memory/) adds optional
+   `gpui-av-gstreamer/short-queue` for local SD AVC. Backend RSS fell
+   from 66.15 to 64.55 MiB. Full stock GPUI RSS fell from 170.69 to
+   169.18 MiB over eight pairs. CPU moved from 41.28% to 40.83%,
+   with mixed repeats and worse clock offset. Keep normal buffering.
+   The same-host reference measured mpv x11 at 21.95% and 79.78 MiB
+   vs the default player at 40.58% and 170.80 MiB. File-backed pages
+   accounted for about 41 MiB of the 83 MiB proportional gap. Profile
+   graphics and plugin initialization and the incremental cost of
+   another session separately. Continue measuring presentation.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
    patch optional. Propose a minimal upstream GPUI change if it wins.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
@@ -791,6 +800,7 @@ question; when it is done, the answer is folded into this spec.
 | E17 | Can older image storage be reused profitably? | [CPU buffer and frame lifetime comparison](../experiments/e17-lifetime/). Keep explicit retirement and stock GPUI. |
 | E18 | What does repainting an unchanged picture cost? | [Composition measurements and shader experiment](../experiments/e18-composition/). |
 | E19 | Should verified opaque images skip blending? | [Pixel parity fixture and two paired series](../experiments/e19-opaque/). Keep the optional patch in the lab. |
+| E20 | How much resident memory is private or file-backed? | [Linux memory, queue and mpv comparisons](../experiments/e20-memory/). Shorter decoded queue remains optional. |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3

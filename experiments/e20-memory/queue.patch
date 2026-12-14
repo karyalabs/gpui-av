@@ -1,0 +1,29 @@
+diff --git a/crates/gpui-av-gstreamer/src/pipeline.rs b/crates/gpui-av-gstreamer/src/pipeline.rs
+index 25d4354..bf5bce7 100644
+--- a/crates/gpui-av-gstreamer/src/pipeline.rs
++++ b/crates/gpui-av-gstreamer/src/pipeline.rs
+@@ -1237,7 +1237,23 @@ unsafe extern "C" fn configure_small_avc(
+     // its signed integer max-threads property set, before negotiation.
+     unsafe {
+         let name = (api.gobject.g_type_name_from_instance)(element);
+-        if ffi::string(name).as_deref() == Some("avdec_h264") {
++        let name = ffi::string(name);
++        if name.as_deref() == Some("GstQueue") {
++            let raw = (api.gst.gst_object_get_name)(element);
++            if !raw.is_null() {
++                let video = std::ffi::CStr::from_ptr(raw) == c"vqueue";
++                (api.glib.g_free)(raw.cast());
++                if video {
++                    (api.gobject.g_object_set)(
++                        element,
++                        c"max-size-buffers".as_ptr(),
++                        1 as c_uint,
++                        ptr::null::<c_void>(),
++                    );
++                }
++            }
++        }
++        if name.as_deref() == Some("avdec_h264") {
+             (api.gobject.g_object_set)(
+                 element,
+                 c"max-threads".as_ptr(),

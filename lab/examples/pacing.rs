@@ -11,6 +11,8 @@ use gpui::{
 use gpui_av::{PlaybackState, PlayerEvent, Source, VideoPlayer, video};
 use serde_json::json;
 
+#[path = "support/memory.rs"]
+mod memory;
 #[path = "../src/metrics.rs"]
 mod metrics;
 
@@ -191,6 +193,9 @@ fn main() {
                 "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),
             });
+            if let Some(active) = memory::snapshot() {
+                row["active_memory"] = active;
+            }
             if profile {
                 let player = view.read_with(cx, |v, _| v.player.clone());
                 player.update(cx, |p, _| p.pause());
@@ -318,6 +323,9 @@ fn main() {
                 assert!(weak.upgrade().is_none(), "player retained");
                 row["after_drop_mib"] =
                     json!(metrics::resident_memory().map(|b| b as f64 / 1048576.));
+            }
+            if lifecycle && row.get("active_memory").is_some() {
+                row["released_memory"] = json!(memory::snapshot());
             }
             println!("{row}");
             cx.update(|cx| cx.quit());

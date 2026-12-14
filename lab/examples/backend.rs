@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "support/memory.rs"]
+mod memory;
 #[path = "../src/metrics.rs"]
 mod metrics;
 
@@ -64,6 +66,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         let used = (metrics::cpu_time().unwrap() - cpu).as_secs_f64();
         let (_, end, after) = player.read_with(cx, snapshot);
         let active = rss();
+        let memory = memory::snapshot();
         assert!((end - position).as_secs_f64() > 9.5);
         player.update(cx, |p, _| p.pause());
         cx.background_executor().timer(wait(250)).await;
@@ -94,7 +97,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         drop(player);
         cx.background_executor().timer(wait(500)).await;
         assert!(weak.upgrade().is_none());
-        let result = json!({
+        let mut result = json!({
             "backend": backend,
             "audio": audio,
             "presented": after.frames_presented - before.frames_presented,
@@ -109,6 +112,10 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
             "seek_ms":latency.as_secs_f64()*1000.,
             "paused_cpu_percent": idle_cpu*100.
         });
+        if let Some(active) = memory {
+            result["active_memory"] = active;
+            result["released_memory"] = json!(memory::snapshot());
+        }
         println!("{result}");
         cx.update(|cx| cx.quit());
     })

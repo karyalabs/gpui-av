@@ -25,6 +25,16 @@ class Transcript:
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_rollup_counts_private_pages_and_preserves_missing_fields(self):
+        raw = "Pss_File: 16 kB\nPrivate_Dirty: 12 kB\nPss: 28 kB\nRss: 44 kB\nPrivate_Clean: 4 kB"
+        row = compare.rollup(raw)
+        self.assertEqual(row["private_kib"], 16)
+        self.assertEqual(row["pss_kib"], 28)
+        self.assertEqual(row["file_pss_kib"], 16)
+        self.assertIsNone(row["anonymous_pss_kib"])
+        with self.assertRaises(KeyError):
+            compare.rollup(raw.replace("12 kB", "12 MB"))
+
     def test_restart_is_counted_even_before_reply(self):
         stream = Transcript([
             {"event": "playback-restart"},
