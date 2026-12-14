@@ -127,3 +127,60 @@ regressed. All 160 seeks were exact. The captured soundtrack shifted
 by at most one sample between checkpoints. No evidence about physical
 output latency. The CPU target remains open. The loader changes no
 per-frame work, so repeat before attributing steady-state differences.
+
+## Unmuted Linux audio
+
+[Four pairs](sound.jsonl) with the ordinary registry and E43's private
+PulseAudio monitor. Use the two backend executables from the cold test.
+
+```bash
+python3 experiments/e43-audio/measure.py "$d/before" --candidate "$d/after" > "$d/sound.jsonl"
+python3 experiments/e43-audio/summary.py "$d/sound.jsonl"
+```
+
+| Median | Before | After |
+| --- | ---: | ---: |
+| Playing ms | 132.80 | 123.59 |
+| Process CPU % | 1.56 | 1.05 |
+| Process + sound server CPU % over 8 seconds | 2.75 | 1.88 |
+| RSS MiB | 51.80 | 51.80 |
+| Paused CPU % | 0.072 | 0.052 |
+| Seek ms | 5.16 | 2.31 |
+| Released RSS MiB | 52.03 | 51.97 |
+
+All eight tracks advanced for ten seconds with zero pictures. Minimum
+correlation exceeded 0.998. The largest offset change from second four
+to nine fell from two samples to zero. These short samples are a check
+on the audio path. Repeat to establish steady CPU cost.
+
+## Hosted startup and timing
+
+[Native workflow on f47f68a](https://github.com/karyalabs/gpui-av/actions/runs/49237562116)
+using the [E40 protocol and references](../e40-native/). Each row below
+is one attempt on a hosted runner. mpv used null audio for the initial
+benchmarks. Output devices and decoding differ. No ranking or physical
+audio, hardware decode or HDR validation follows from these results.
+
+| Host and route | CPU % | RSS MiB | Observation |
+| --- | ---: | ---: | --- |
+| Windows Media Foundation video | 40.30 | 83.57 | 240 submitted, 0 drops, 20 exact seeks |
+| Windows mpv 0.41 video | 340.94 | 128.21 | gpu-next, software decode, 20 drops |
+| Windows GStreamer audio fallback | 1.56 | 55.43 | Muted, 10.002 s of media |
+| Windows mpv null audio | 1.56 | 96.07 | WASAPI timed out separately |
+| macOS AVFoundation video | 11.79 | 73.22 | 239 submitted, 1 drop, 20 exact seeks |
+| macOS AVFoundation audio | 0.97 | 43.48 | Muted, 10.002 s of media |
+| macOS mpv 0.42 null audio | 1.10 | 124.13 | Video IPC closed before measurement |
+
+[Windows](windows.jsonl) reported OutputUnavailable at 2.52 s before
+installing GStreamer. After installation the fallback reached Playing
+at 5.55 s. Its first poll ran at 14.4 ms and the longest gap in 177
+polls was 32.9 ms. The previous E40 attempt timed out at 39.91 s.
+These are separate hosts and registry states. Repeat with a real
+endpoint before drawing conclusions about Windows sound.
+
+[macOS](macos.jsonl) completed the main video run in 10.008 s.
+The separate timing series had foreground waits of 0.001, 15.049,
+11.238 and 13.895 s in ABBA order. Both B runs requested the activity
+guard. All four background timers completed within 74 ms of target.
+Exclude the three overruns and keep the guard experimental. Investigate
+foreground dispatch and runner window visibility before changing policy.
