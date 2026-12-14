@@ -65,6 +65,21 @@ name. `[main]` is the process leader, and `[renamed]` groups threads
 that changed names. Use process CPU for the ten-second comparison.
 See [E24](../e24-simple/) for the instrumentation and results.
 
+With a dedicated Linux X server, pass `--display-pid PID` for visible
+playback. This enables thread sampling and reads whole-process CPU
+ticks from /proc/PID/stat for the player and server over the same
+eight seconds. The server PID, start time and name must remain stable
+across trials. Use the PID of the server for DISPLAY. The runner cannot
+separate other clients' work or detect an unrelated but stable PID.
+The combined median uses per-run sums. Keep the ten-second player
+metric separate. The legacy lab field `server_percent` uses its own
+environment variables. See `thread_cpu.display_sample` for this pair.
+
+For windowless video, use the backend example with `--unmounted`.
+This selects mpv software decoding and null video output. The GPUI
+backend must report frames replaced while unmounted and zero submitted
+frames. See [E31](../e31-display/) for commands and interpretation.
+
 Use the .exe paths on Windows. The runner uses Unix sockets on Linux
 and macOS and a private named pipe on Windows. Confirm the measured
 window dimensions, actual audio route, hardware decoder and presenter

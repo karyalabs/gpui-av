@@ -111,6 +111,15 @@ Work in this order. Close an item with linked measurements or tests.
    18.75% for mpv x11. Use E13's Linux thread probe to separate
    graphics and streaming work. Verify pipeline costs on physical
    GPUs before proposing a minimal upstream GPUI change.
+   [E31](../experiments/e31-display/) compares the same sample with
+   mpv with and without a window. Full stock CPU was 38.96% vs 21.70%
+   and RSS 168.44 vs 79.52 MiB. Both dropped frames. Including Xvfb
+   over eight seconds gave 43.25% vs 24.50%. Windowless video used
+   3.83% vs 2.90% CPU. File-backed pages differed by 10.03 MiB of
+   the 10.22 MiB proportional memory gap. Identify library costs by
+   mapping before changing buffers. Keep visible composition and real
+   GPU sharing separate from windowless playback. Audio-only CPU was
+   0.99% vs 1.05% with no sound card, RSS 52.94 vs 46.05 MiB.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
