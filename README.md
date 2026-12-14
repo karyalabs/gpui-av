@@ -138,7 +138,9 @@ in place of `init(cx)`. It keeps the same backend order and waits to
 load GStreamer until a player tries it. This avoids a plugin scan for
 unused players and files handled by the system backend. The first
 GStreamer open can take longer, especially with a cold registry.
-See [E62](experiments/e62-loading/) for measurements.
+Keep the default for frequent playback. Warm Linux video trials showed
+more dropped frames with on-demand loading. See [E62](experiments/e62-loading/)
+for both Linux and Windows measurements.
 
 A whole app that plays a file or a URL is
 [`crates/gpui-av-platform/examples/play.rs`](crates/gpui-av-platform/examples/play.rs)

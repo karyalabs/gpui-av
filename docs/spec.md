@@ -380,11 +380,18 @@ Work in this order. Close an item with linked measurements or tests.
    With fresh registries and no playback, Linux process CPU time in two
    seconds fell from 48.57 to 2.92 ms and RSS growth from 6.47 to 0.07 MiB.
    First picture rose from 906 to 981 ms and audio Playing from 691 to
-   828 ms. Keep preloading by default and measure native-only hosts.
+   828 ms. Hosted Windows Media Foundation saved 4.34 MiB RSS with
+   on-demand loading and no reported drops. CPU rose from 44.80% to
+   47.95%. Warm Linux trials with sound lost 8 vs 47 frames across
+   eight pairs. Keep preloading for frequent playback. Investigate
+   outlier stalls and the macOS foreground delays in the native probe.
    [E60](../experiments/e60-fallback/) separates the requested backend,
    initial child and final child after asynchronous fallback. Record the
    timeout phase before attributing a Windows VP9 failure to a decoder.
    The Linux VP9 diagnostic passed on first open, retry and reopen.
+   Windows fallback passed 19/19 tier B clips. VP9 first opens went
+   from Media Foundation to GStreamer in about 2.26 s with a cold or
+   cached registry. The original timeout remains unexplained.
    [E59](../experiments/e59-playlists/) shares one immutable URL between
    both proxy indexes and requests. With 20,004 synthetic HLS segments,
    median paired RSS fell about 1 MiB for short URLs and 4.66 MiB
