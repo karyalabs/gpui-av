@@ -50,9 +50,9 @@ Work in this order. Close an item with linked measurements or tests.
    video seek. E40 now preserves completed phases through a failed
    seek or process exit and separates Windows event tracing from
    timing. On Windows the clock reached 4 s without a seek event
-   or a new picture. Test a bounded request for video frames during
-   paused seeks and record the Media Foundation picture timestamp.
-   Verify the event, picture and clock before accepting completion.
+   or a new picture. Bounded frame requests after paused seeks gave
+   20/20 completions and exact picture timestamps on Windows.
+   Audio-only still failed to create the media sink. Retest on hardware.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and
@@ -195,6 +195,11 @@ Work in this order. Close an item with linked measurements or tests.
    of 1,920. RSS fell in all eight pairs, CPU in four. Three runs
    still exceeded 30%. Median seek p95 rose from 54.58 to 62.71 ms.
    Keep defaults and the sustained CPU target open.
+   [E42](../experiments/e42-renderer/) repeated E41 with the combined
+   GPUI shader and mask patch. RSS fell from 167.82 to 160.26 MiB.
+   CPU moved from 31.48% to 31.13%, with four of eight pairs lower.
+   Reported drops rose from 2 to 12 with one unexplained interval.
+   Keep stock rendering. The E41 median below 30% did not repeat.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
