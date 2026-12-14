@@ -22,6 +22,14 @@ if [[ -f experiments/e30-audio/fixture.sh ]]; then
     GPUI_AV_TONES=$(cat "$fixtures/tones-path")
     unset GPUI_AV_PCM_FD GPUI_AV_WITH_VIDEO
 fi
-cargo test --locked -p gpui-av-gstreamer --lib session::tests:: -- --include-ignored --test-threads=1
-cargo test --locked -p gpui-av-gstreamer --lib soup::tests:: -- --include-ignored --test-threads=1
-cargo test --locked -p gpui-av-player --lib audio_plays_and_seeks_without_a_window -- --ignored
+# Bound the decoder process independently of compilation. A plugin can
+# block in a native call where the Rust polling deadline cannot run.
+host=$(rustc -vV | sed -n 's/^host: //p')
+runner="CARGO_TARGET_${host^^}_RUNNER"
+runner=${runner//-/_}
+run_decoder() {
+    env "$runner=timeout --kill-after=5s 120s" cargo test --locked "$@" --nocapture
+}
+run_decoder -p gpui-av-gstreamer --lib session::tests:: -- --include-ignored --test-threads=1
+run_decoder -p gpui-av-gstreamer --lib soup::tests:: -- --include-ignored --test-threads=1
+run_decoder -p gpui-av-player --lib audio_plays_and_seeks_without_a_window -- --ignored

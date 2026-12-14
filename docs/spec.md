@@ -98,7 +98,12 @@ switching still emitted GStreamer audio metadata diagnostics.
 
 The [packaged MP4 track test](desktop-release.md#alternate-audio-and-embedded-captions)
 passed on Linux with the expected second audio track, embedded cue and
-dismissal. Check the same generated MP4 on Windows and macOS.
+dismissal. [Windows](https://github.com/karyalabs/gpui-av/actions/runs/49292122174/job/151661981460)
+passed the same checks. [AVFoundation](https://github.com/karyalabs/gpui-av/actions/runs/49292122174/job/151661980875)
+lists English and English Forced for the single embedded track. Accept
+extra options and require the actual cue. [Ubuntu 26.04](https://github.com/karyalabs/gpui-av/actions/runs/49292122174/job/151661981421)
+kept reporting the initial audio track under GStreamer 1.28.2 and the
+separate decoder suite stalled. All three hosts released 30 players.
 
 For gate 5, the [repeated attachment check](desktop-release.md#repeated-attachment-lifecycle)
 released all 300 players over 100 cycles on Linux. File descriptors

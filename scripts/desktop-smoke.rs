@@ -44,7 +44,7 @@ async fn tracks(cx: &mut AsyncApp, player: &Entity<VideoPlayer>) {
         let count = |kind| p.info().tracks.iter().filter(|t| t.kind == kind).count();
         p.state() == &PlaybackState::Playing
             && count(TrackKind::Audio) == 2
-            && count(TrackKind::Text) == 1
+            && count(TrackKind::Text) >= 1
     })
     .await;
     let next = player.update(cx, |p, _| {
