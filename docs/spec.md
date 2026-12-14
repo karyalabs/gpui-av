@@ -38,6 +38,10 @@ Work in this order. Close an item with linked measurements or tests.
    audio-only playback on a working bus watcher now sleeps between
    messages. Paused CPU fell from 0.187% to 0.061%, voluntary main
    thread switches from 70 to 8 and active CPU stayed at 1.74%.
+   The final four audio pairs measured 1.58% CPU and 50.60 MiB RSS
+   vs mpv 2.65% and 47.10 MiB. Including the instrumented sound
+   server over eight seconds gave 2.19% vs 4.12% CPU. Both matched
+   the soundtrack with no change in offset across five seconds.
    Keep video, network and watcher fallback deadlines. Confirm
    physical speaker timing independently.
    Keep profiling cold startup and retained memory. Limiting glibc arenas
@@ -65,7 +69,11 @@ Work in this order. Close an item with linked measurements or tests.
    playback output from unsupported codecs. Check WASAPI and the
    platform fallback separately, then retest with physical speakers.
    The E40 audio probe waits up to 20 seconds for Playing before
-   starting warmup. Include cold plugin registration in startup.
+   starting warmup. Hosted Windows GStreamer fallback reached Playing
+   in 7.55 s with 2.03% CPU and 55.53 MiB RSS during playback. mpv
+   WASAPI timed out. Keep physical sound delivery open. Windows video
+   delivered 240/240 pictures and 20/20 exact seeks. Hosted macOS
+   video again exceeded the time window and lost 29 pictures.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and

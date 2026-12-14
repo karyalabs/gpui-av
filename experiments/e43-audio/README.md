@@ -170,3 +170,28 @@ differences. Both series matched the soundtrack at both points with
 zero change in offset, no video submissions and no replacements.
 With the GPUI test clock frozen, real-file playback reached Playing,
 completed a paused seek, looped, and ended after looping was disabled.
+
+## Final reference run
+
+[Four fresh pairs](final.jsonl) on fcfdb2a repeated the mpv comparison
+with notifications enabled. All matches exceeded 0.98 and the offset
+changed by zero samples over five seconds. Neither player presented
+video. CPU includes the monitor's overhead in the service, while the
+recorder's own process is counted separately.
+
+| Metric | mpv | gpui-av |
+| --- | ---: | ---: |
+| Player CPU, ten seconds | 2.65% | 1.58% |
+| Player RSS | 47.10 | 50.60 |
+| Player + service CPU, eight seconds | 4.12% | 2.19% |
+| Separate capture CPU | 0.31% | 0.38% |
+| Paused player CPU | 0.00% | 0.08% |
+| Seek event, ms | 16.02 | 4.89 |
+| Startup event, ms | 167.38 | 117.18 |
+
+The player used less CPU but more RSS in this comparison. These are
+two different players with different buffering and event boundaries.
+The paired backend experiment above isolates the timer change.
+The E27 alternate-track tests still passed their state assertions but
+emitted GStreamer critical diagnostics on a mixed-rate switch. This
+single-track benchmark does not verify audio transitions.

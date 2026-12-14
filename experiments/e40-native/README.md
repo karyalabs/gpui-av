@@ -208,3 +208,36 @@ lost that trial. The probe now waits up to 20 seconds for Playing
 before a three-second warmup and the ten-second active sample.
 Keep the initial wait in the startup measurement. Standard E11 and
 E43 timing remains unchanged.
+
+## Cold startup and Windows fallback on fcfdb2a
+
+[Windows job](https://github.com/karyalabs/gpui-av/actions/runs/49222828100/job/151428180706)
+and [macOS job](https://github.com/karyalabs/gpui-av/actions/runs/49222828100/job/151428181134).
+The single attempts below include every completed audio measurement.
+See [Windows records](windows-audio.jsonl) and [macOS records](macos-audio.jsonl)
+for the errors too. CPU relative to one core. RSS in MiB. Timings in ms.
+
+| Host and route | CPU | RSS | Startup | Paused CPU | Seek | Released RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Windows mpv 0.41 null | 0.63% | 95.84 | 594 | 0% | 0 | — |
+| Windows gpui-av GStreamer fallback | 2.03% | 55.53 | 7555 | 0% | 15.97 | 55.51 |
+| macOS mpv 0.42 null | 2.14% | 126.05 | 1487 | 1.43% | 47.03 | — |
+| macOS gpui-av AVFoundation | 1.56% | 43.52 | 595 | 0.88% | 1.49 | 43.66 |
+
+Windows reported OutputUnavailable after 2621 ms before the GStreamer
+installation. The explicit mpv WASAPI attempt timed out. The longer
+startup gate exposed a working GStreamer clock after fallback, with
+zero picture submissions or replacements. This includes the failed
+native attempt and cold initialization. Speaker output remains unverified.
+A zero may reflect timer resolution. The route and event differences
+above still preclude a ranking.
+
+Windows Media Foundation video submitted 240 pictures over 240
+intervals with zero reported drops at 57.57% CPU and 85.63 MiB RSS.
+All 20 paused seeks produced the requested timestamp, p95 73.05 ms.
+mpv gpu-next software decode used 342.50% CPU and 126.21 MiB RSS
+with 79 renderer drops. Neither hardware nor audio routes were matched.
+
+macOS mpv closed IPC. GPUI returned after 11.65 seconds with 283
+submissions and 29 losses across 312 picture intervals. Peak measured
+clock difference reached 1424 ms. Exclude this failed timing sample.
