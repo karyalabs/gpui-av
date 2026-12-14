@@ -280,6 +280,11 @@ Work in this order. Close an item with linked measurements or tests.
    With visible controls and sound, first picture fell from 497 to 389 ms.
    CPU was 40.27% → 37.01%, RSS 166.98 → 166.92 MiB, drops 10 → 7.
    Paused CPU rose in all pairs. Seek p95 rose from 61 to 82 ms.
+   [E51 follow-up](../experiments/e51-loader/#hosted-startup-and-timing)
+   reached muted Windows fallback playback in 5.55 s. Native audio still
+   lacked an endpoint. Three Mac timing runs stalled on foreground
+   dispatch for 11–15 s, including both guarded runs. Check visibility.
+   Unmuted Linux audio used 1.05% CPU and 51.80 MiB on a virtual sink.
    In [four fresh pairs](../experiments/e47-frame-move/#fresh-external-reference)
    with sound, mpv x11 used 19.10% CPU and 80.82 MiB RSS vs stock
    gpui-av at 30.69% and 165.30 MiB. GPUI submitted 954/958 pictures.
