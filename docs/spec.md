@@ -313,6 +313,17 @@ Work in this order. Close an item with linked measurements or tests.
    36.95% → 35.52% CPU, 167.38 → 165.46 MiB and 27 → 8 losses.
    CPU rose in three of four repeat pairs. Keep default BGRA while
    testing other formats, startup and performance under load.
+   [E52](../experiments/e52-mkv/) extends the experimental
+   `gstreamer-low-memory` profile to SD AVC Matroska files with a
+   bounded track probe and fewer workers. The verified stream copy
+   used 6.45% → 5.20% CPU and 73.87 → 65.98 MiB without a view.
+   Across seven matched visible pairs RSS fell from 175.68 to
+   166.91 MiB. CPU rose from 35.62% to 36.36%, seek p95 from 52 to
+   64 ms and drops from 9 to 13. One additional pair failed packet
+   accounting. Keep automatic scheduling by default. Isolate decoder
+   and converter workers before considering a change to the default.
+   One default E27 rerun produced 148 audio metadata diagnostics
+   during audio-only playback. Keep track switching under test.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

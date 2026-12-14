@@ -33,6 +33,7 @@ mod sparse;
 mod text;
 
 pub use fragments::fragmented_mp4_length;
+pub use matroska::matroska_avc_geometry;
 #[cfg(not(target_arch = "wasm32"))]
 pub use proxy::{Fetch, HlsProxy, HttpResponse, HttpStream, resolve_url};
 pub use ranges::{Fetched, RangeReader, RangeSource};

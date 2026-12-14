@@ -249,6 +249,23 @@ struct SourceSetup {
     refused: AtomicBool,
 }
 
+pub(crate) enum VideoHint {
+    Mp4(gpui_av_remux::Mp4VideoInfo),
+    MatroskaAvc(u32, u32, Duration),
+}
+
+impl VideoHint {
+    fn serial(&self) -> bool {
+        match self {
+            Self::Mp4(info) => small_avc(*info),
+            Self::MatroskaAvc(w, h, period) => {
+                (1..=720 * 576).contains(&(u64::from(*w) * u64::from(*h)))
+                    && *period >= Duration::from_nanos(33_333_333)
+            }
+        }
+    }
+}
+
 impl Pipeline {
     /// Builds the pipeline for `uri` without starting it. `headers` go
     /// with every HTTP request.
@@ -259,7 +276,7 @@ impl Pipeline {
         uri: &str,
         headers: &[(String, String)],
         proxy: Option<&gpui_av_remux::HlsProxy>,
-        video: Option<gpui_av_remux::Mp4VideoInfo>,
+        hint: Option<VideoHint>,
         audio_only: bool,
         events: gpui_av::EventSink,
     ) -> Result<Self, Error> {
@@ -269,6 +286,11 @@ impl Pipeline {
         };
         // GStreamer 1.24 loses the MP4 full-range flag. Preserve the
         // existing caps correction from the same metadata scan.
+        let serial = hint.as_ref().is_some_and(VideoHint::serial);
+        let video = match hint {
+            Some(VideoHint::Mp4(info)) => Some(info),
+            _ => None,
+        };
         let colour_override = video
             .and_then(|v| v.colour)
             .filter(|c| c.full_range)
@@ -298,9 +320,9 @@ impl Pipeline {
             if stats {
                 diagnostics::watch_decoders(api, playbin);
             }
-            let serial = video.is_some_and(small_avc);
+
             #[cfg(feature = "short-queue")]
-            if serial && local && !audio_only {
+            if serial && video.is_some() && local && !audio_only {
                 queue::watch(api, playbin);
             }
             if serial {
@@ -344,6 +366,7 @@ impl Pipeline {
                 #[cfg(feature = "planar")]
                 let planar = cfg!(all(target_os = "linux", target_pointer_width = "64"))
                     && serial
+                    && video.is_some()
                     && api.video.is_some()
                     && video.and_then(|v| v.colour).is_none_or(planar_colour);
                 #[cfg(not(feature = "planar"))]
@@ -1743,6 +1766,17 @@ mod tests {
             stock.split_once(" sync=").unwrap().1,
             planar.split_once(" sync=").unwrap().1
         );
+    }
+
+    #[test]
+    fn matroska_workers_require_small_frames_at_most_30_fps() {
+        let hint =
+            |w, h, period| VideoHint::MatroskaAvc(w, h, Duration::from_nanos(period)).serial();
+        assert!(hint(720, 576, 33_333_333));
+        assert!(!hint(640, 360, 16_666_667));
+        assert!(!hint(1920, 1080, 41_666_667));
+        assert!(!hint(u32::MAX, u32::MAX, 41_666_667));
+        assert!(!hint(0, 360, 41_666_667));
     }
 
     #[test]
