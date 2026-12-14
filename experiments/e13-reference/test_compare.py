@@ -67,3 +67,27 @@ class ReferenceTests(unittest.TestCase):
                     output.return_value = json.dumps({**row, **change})
                     with self.assertRaises(RuntimeError):
                         compare.gpui(args)
+
+
+class ThreadTests(unittest.TestCase):
+    def test_stat_handles_nested_parentheses_and_ignores_children(self):
+        rest = ["S"] + ["0"] * 19
+        rest[11:15] = ["5", "3", "100", "100"]
+        rest[19] = "500"
+        key, value = compare.thread_cpu.parse_task("42 (x) (q) " + " ".join(rest))
+        self.assertEqual(key, (42, 500))
+        self.assertEqual(value, ("x) (q", 8))
+
+    def test_profile_groups_ticks_and_skips_reused_ids(self):
+        before = {(1, 2): ("app", 10), (3, 4): ("pool", 2),
+                  (5, 6): ("pool", 7), (7, 8): ("temp", 12), (9, 10): ("A", 0)}
+        after = {(1, 2): ("app", 26), (3, 4): ("pool", 10),
+                 (5, 6): ("pool", 15), (7, 9): ("temp", 20), (9, 10): ("B", 4)}
+        row = compare.thread_cpu.delta(before, after, 1, 8, 100)
+        self.assertEqual(row["new"], 1)
+        self.assertEqual(row["departed"], 1)
+        self.assertEqual(row["percent"], {"[main]": 2., "pool": 2., "[renamed]": .5})
+
+    def test_decreasing_counter_fails(self):
+        with self.assertRaises(ValueError):
+            compare.thread_cpu.delta({(1, 1): ("A", 3)}, {(1, 1): ("A", 2)}, 1, 8, 100)

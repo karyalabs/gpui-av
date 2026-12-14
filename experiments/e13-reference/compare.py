@@ -15,6 +15,8 @@ from pathlib import Path
 
 import psutil
 
+import thread_cpu
+
 CLIP = Path("clips/real/Big Buck Bunny.mp4")
 DIGEST = "543a4ad9fef4c9e0004ec9482cb7225c2574b0f889291e8270b1c4d61dbc1ab8"
 
@@ -101,7 +103,12 @@ def sample(proc, ipc, args, started):
     position = ipc.get("time-pos")
     start_cpu = cpu(proc)
     start = time.monotonic()
-    time.sleep(10)
+    if args.threads:
+        time.sleep(1)
+        details["thread_cpu"] = thread_cpu.sample(proc.pid)
+        time.sleep(max(0, 10 - (time.monotonic() - start)))
+    else:
+        time.sleep(10)
     elapsed = time.monotonic() - start
     used = cpu(proc) - start_cpu
     position = ipc.get("time-pos") - position
@@ -201,11 +208,24 @@ def mpv(args):
 
 
 def gpui(args):
-    result = subprocess.check_output(
-        [args.lab.resolve(), CLIP, "--audio" if args.audio else ("--lifecycle" if args.lifecycle else "--controls")],
-        timeout=45, text=True,
-        env=dict(os.environ, GPUI_AV_MEMORY="1") if getattr(args, "memory", False) else None)
-    row = json.loads(result)
+    mode = "--audio" if args.audio else ("--lifecycle" if args.lifecycle else "--controls")
+    command = [args.lab.resolve(), CLIP, mode]
+    env = dict(os.environ, GPUI_AV_MEMORY="1") if getattr(args, "memory", False) else None
+    if getattr(args, "threads", False):
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env) as process:
+            try:
+                time.sleep(4)
+                profile = thread_cpu.sample(process.pid)
+                output, _ = process.communicate(timeout=33)
+                if process.returncode:
+                    raise subprocess.CalledProcessError(process.returncode, command)
+                row = json.loads(output)
+                row["thread_cpu"] = profile
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    else:
+        row = json.loads(subprocess.check_output(command, timeout=45, text=True, env=env))
     expected = {"darwin": "avfoundation", "win32": "mediafoundation"}.get(sys.platform, "gstreamer")
     if row.get("backend") != expected:
         raise RuntimeError(f"expected {expected}, got {row}")
@@ -226,11 +246,15 @@ def main():
     parser.add_argument("--lifecycle", action="store_true", help="include startup, drift, idle, seek and teardown in GPUI video")
     parser.add_argument("--memory", action="store_true",
                         help="Linux smaps_rollup during playback and 500 ms after stop")
+    parser.add_argument("--threads", action="store_true",
+                        help="sample Linux thread CPU counters during eight seconds of playback")
     parser.add_argument("--ao", default="auto")
     parser.add_argument("--vo", default="gpu-next")
     parser.add_argument("--hwdec", default="auto-safe")
     parser.add_argument("--software-vulkan", action="store_true")
     args = parser.parse_args()
+    if args.threads and sys.platform != "linux":
+        parser.error("--threads requires Linux /proc")
     if args.memory and (sys.platform != "linux" or not (args.lifecycle or args.audio)):
         parser.error("--memory requires Linux with --lifecycle or --audio")
     if args.audio and (args.lifecycle or args.software_vulkan):

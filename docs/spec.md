@@ -97,7 +97,15 @@ Work in this order. Close an item with linked measurements or tests.
    the 47.49 ms audio outlier, immediate device reuse, exit and slow
    hardware. Continue measuring presentation.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
-   patch optional. Propose a minimal upstream GPUI change if it wins.
+   patch optional. [E24](../experiments/e24-simple/) checks for plain
+   image batches before shading. CPU fell in six of eight pairs with
+   a median paired reduction of 5.16 points. RSS rose in every pair
+   (median +1.07 MiB). Keep the patch experimental. In the repeat,
+   llvmpipe workers alone used 23.93% of one core on stock GPUI.
+   Whole-process CPU measured 43.76% stock, 36.28% patched and
+   18.75% for mpv x11. Use E13's Linux thread probe to separate
+   graphics and streaming work. Verify pipeline costs on physical
+   GPUs before proposing a minimal upstream GPUI change.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

@@ -1,7 +1,7 @@
-//! Deterministic fixture for experiments/e19-opaque. No decoder or fonts.
+//! Deterministic fixture for E19 and E24. No decoder or fonts.
 use gpui::{
     App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, RenderImage, Styled,
-    Window, WindowBounds, WindowOptions, div, img, px, rgb, size,
+    StyledImage, Window, WindowBounds, WindowOptions, div, img, px, rgb, size,
 };
 use image::{Frame, Rgba, RgbaImage};
 use std::{sync::Arc, time::Duration};
@@ -31,6 +31,7 @@ impl Strips {
 
 impl Render for Strips {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let gray = std::env::args_os().any(|arg| arg == "--grayscale");
         div()
             .size_full()
             .flex()
@@ -40,6 +41,7 @@ impl Render for Strips {
                 img(image.clone())
                     .w(px(640.))
                     .h(px(80.))
+                    .grayscale(gray && row == 5)
                     .opacity(if row == 3 { 0.5 } else { 1.0 })
                     .rounded(px(if row == 4 { 28. } else { 0. }))
             }))
