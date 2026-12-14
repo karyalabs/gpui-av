@@ -134,6 +134,14 @@ Work in this order. Close an item with linked measurements or tests.
    five pictures. mpv x11 measured 17.90% and 79.91 MiB. Retain
    stock interpolation. Prioritize avoiding work across the whole
    picture over further coordinate arithmetic changes.
+   [E34](../experiments/e34-hidden/) releases a hidden GStreamer
+   image once a queued sample can replace it. Clipped RSS fell from
+   170.88 to 164.92 MiB with no hidden submissions. CPU rose from
+   7.33% to 7.92%. All eight returns showed the requested picture.
+   Continuously visible playback still used 39.74% CPU with five
+   reported drops. Investigate missing frame accounting in a baseline
+   run with only 218 submissions, three reported drops and 643 ms drift
+   in ten seconds. Check rapid remounts and shared GPU atlas behavior.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
