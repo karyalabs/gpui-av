@@ -85,8 +85,10 @@ const MAX_PLAYLIST: u64 = 64 << 20;
 /// The upstream URLs the proxy has handed out, by number.
 #[derive(Default)]
 struct Table {
-    urls: Vec<String>,
-    numbers: HashMap<String, usize>,
+    // Keep one allocation per distinct upstream URL. An in-flight request
+    // can clone the handle and release the table lock before doing I/O.
+    urls: Vec<Arc<str>>,
+    numbers: HashMap<Arc<str>, usize>,
 }
 
 impl Table {
@@ -94,9 +96,10 @@ impl Table {
         if let Some(number) = self.numbers.get(url) {
             return *number;
         }
-        self.urls.push(url.to_string());
-        let number = self.urls.len() - 1;
-        self.numbers.insert(url.to_string(), number);
+        let number = self.urls.len();
+        let url: Arc<str> = Arc::from(url);
+        self.urls.push(url.clone());
+        self.numbers.insert(url, number);
         number
     }
 }
@@ -420,8 +423,9 @@ pub(crate) fn rewrite_playlist(
     let mut out = String::with_capacity(text.len() + 256);
     let mut map = |uri: &str| -> Option<String> {
         let absolute = resolve_url(base, uri)?;
-        let lower = absolute.to_ascii_lowercase();
-        (lower.starts_with("http://") || lower.starts_with("https://")).then(|| local(&absolute))
+        let (scheme, _) = absolute.split_once("://")?;
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            .then(|| local(&absolute))
     };
     for line in text.lines() {
         let trimmed = line.trim();
@@ -543,6 +547,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn playlist_urls_share_storage_and_keep_their_numbers() {
+        let mut table = Table::default();
+        let first = "https://media.test/segment.ts?version=1";
+        let next = "https://media.test/segment.ts?version=2";
+        assert_eq!(table.number(first), 0);
+        let request = table.urls[0].clone();
+        assert_eq!(table.number(next), 1);
+        assert_eq!(table.number(first), 0);
+        assert_eq!(table.urls.len(), 2);
+        let (key, _) = table.numbers.get_key_value(first).unwrap();
+        assert!(Arc::ptr_eq(key, &request));
+        drop(table);
+        assert_eq!(&*request, first);
+    }
+
+    #[test]
     fn resolves_like_rfc_3986() {
         let base = "http://a/b/c/d;p?q";
         for (reference, expected) in [
@@ -569,6 +589,21 @@ mod tests {
                 "{reference}"
             );
         }
+    }
+
+    #[test]
+    fn rewrite_checks_only_the_scheme_and_keeps_the_original_url() {
+        let mut seen = Vec::new();
+        let output = rewrite_playlist(
+            "HtTpS://cdn.test/Case?key=AbC\n#EXT-X-KEY:URI=\"skd://asset\"\n",
+            "https://media.test/live.m3u8",
+            |url| {
+                seen.push(url.to_string());
+                "/segment".into()
+            },
+        );
+        assert_eq!(seen, ["HtTpS://cdn.test/Case?key=AbC"]);
+        assert_eq!(output, "/segment\n#EXT-X-KEY:URI=\"skd://asset\"\n");
     }
 
     #[test]
