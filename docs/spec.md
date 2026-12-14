@@ -55,6 +55,13 @@ native transport and Matty validation. The eight library manifests now use
 2–6 open until the remaining platform, network and lifecycle checks have
 evidence.
 
+The [Windows backend suite](https://github.com/karyalabs/gpui-av/actions/runs/49288305236/job/151648889999)
+found that draining hidden video lets the engine jump to the final clock
+time for a truncated MP4. Check local MP4 media box sizes during the
+existing background metadata read and retain the Decode regression test.
+This check covers explicit media overruns among the first 32 boxes in
+files starting with ftyp. It cannot detect every kind of corruption.
+
 The first packaged runs passed muted transport for video and standalone
 audio on [Linux](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641431412)
 and [macOS](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641432003).
