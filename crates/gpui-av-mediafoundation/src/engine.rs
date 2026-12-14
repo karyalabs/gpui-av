@@ -701,6 +701,16 @@ impl Inner {
             let painting = self
                 .last_paint
                 .is_some_and(|painted| painted.elapsed() < Duration::from_millis(500));
+            // The frame server needs ticks to drain video at EOS even
+            // when the host has no window. Use its own clock events, not
+            // a redraw timer. Never copy hidden frames or count them as
+            // presented. Let paused seeks keep their first picture.
+            // SAFETY: read-only queries on this engine's main thread.
+            if !painting
+                && unsafe { self.engine.HasVideo().as_bool() && !self.engine.IsPaused().as_bool() }
+            {
+                let _ = self.tick();
+            }
             if painting && self.run.stalled_at(position) {
                 self.failed = true;
                 self.sink.fail(Error::new(
@@ -1041,8 +1051,8 @@ impl Inner {
         }
     }
 
-    /// Copies the frame due now into a new image, when the engine has one.
-    fn take_frame(&mut self) {
+    /// Advance the frame server without allocating a GPUI image.
+    fn tick(&self) -> Option<i64> {
         let mut pts = 0i64;
         // SAFETY: OnVideoStreamTick fills `pts`; its HRESULT is S_OK only
         // when a new frame is due (S_FALSE, also a success, means none),
@@ -1054,9 +1064,12 @@ impl Inner {
                 &mut pts,
             )
         };
-        if hr != windows::Win32::Foundation::S_OK {
-            return;
-        }
+        (hr == windows::Win32::Foundation::S_OK).then_some(pts)
+    }
+
+    /// Copies the frame due now into a new image, when the engine has one.
+    fn take_frame(&mut self) {
+        let Some(pts) = self.tick() else { return };
         match self.copy_frame() {
             Ok(Some(image)) => {
                 // A headless seek can replace an image before any paint.

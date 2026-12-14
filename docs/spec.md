@@ -60,8 +60,10 @@ audio on [Linux](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/j
 and [macOS](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641432003).
 [Windows](https://github.com/karyalabs/gpui-av/actions/runs/49286208417/job/151641431835)
 reached the paused target without a completion event in a windowless host
-and reported unavailable native audio output. Test bounded frame ticks
-before the first paint and report which backend handles audio on retry.
+and reported unavailable native audio output. The [second run](https://github.com/karyalabs/gpui-av/actions/runs/49287517584/job/151646022459)
+confirmed the paused seek and GStreamer audio fallback. Video then ran
+past its duration before looping. Check whether ticking unmounted video
+on engine clock events releases the last frame without creating images.
 Keep the comparison workflow manual while these checks run on PRs.
 
 ### Scope on hold
