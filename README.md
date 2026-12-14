@@ -60,16 +60,22 @@ scripts/fetch-real-clips.sh --sample
 cargo run -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4"
 ```
 
-For lower memory use on stock GPUI, try the experimental Cargo feature
-`gstreamer-low-memory` on `gpui-av-player` or `gpui-av-platform`.
-It enables a shorter decoded queue for eligible local SD H.264 files
-and defers color conversion on 64-bit Linux where supported. It applies
-to the whole build. [Eight Linux pairs](experiments/e41-combined/)
-saved about 4 MiB per process on this clip. CPU varied and paused
-seeks could take longer. No GPUI patch or overlay is required.
+Two experimental Cargo features on `gpui-av-player` and
+`gpui-av-platform` can reduce memory use on stock GPUI. Cargo features
+apply across the build. Neither requires a GPUI patch or overlay.
+
+- `gstreamer-planar` keeps normal buffering. On 64-bit Linux it can
+  delay color conversion until the player needs a picture for a small
+  local H.264 MP4. BGRA remains available as a fallback. In [eight
+  Linux pairs](experiments/e50-planes/) the median paired saving was
+  2.14 MiB with controls and sound. CPU results varied.
+- `gstreamer-low-memory` also shortens the decoded queue on eligible
+  local SD H.264 streams. [E41](experiments/e41-combined/) measured
+  about 4 MiB saved with an earlier build. Paused seeks could take
+  longer. These measurements come from separate comparisons.
 
 ```sh
-cargo run --release -p gpui-av-player --features gstreamer-low-memory --example player -- "clips/real/Big Buck Bunny.mp4"
+cargo run --release -p gpui-av-player --features gstreamer-planar --example player -- "clips/real/Big Buck Bunny.mp4"
 ```
 
 On a local Linux X11 display, append `--overlay` after the file path to

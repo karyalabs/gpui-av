@@ -24,8 +24,10 @@ mediafoundation = ["dep:gpui-av-mediafoundation"]
 # Windows the fallback after Media Foundation, and on macOS the fallback for media AVFoundation will not open
 # (MKV, WebM).
 gstreamer = ["dep:gpui-av-gstreamer"]
+# Defer conversion on eligible Linux files without reducing decoded read-ahead.
+gstreamer-planar = ["gstreamer", "gpui-av-gstreamer/planar"]
 # Experimental SD AVC profile measured on Linux in E41.
-gstreamer-low-memory = ["gstreamer", "gpui-av-gstreamer/planar", "gpui-av-gstreamer/short-queue"]
+gstreamer-low-memory = ["gstreamer-planar", "gpui-av-gstreamer/short-queue"]
 # The browser's own `<video>` element, in a wasm build.
 web = ["dep:gpui-av-web"]
 

@@ -267,7 +267,11 @@ Work in this order. Close an item with linked measurements or tests.
    measures background timer completion and foreground resumption
    separately. Reject overruns in either wall or media time. Compare
    with a temporary macOS activity guard in separate ABBA diagnostics
-   before attributing the delays to App Nap.
+   before attributing the delays to App Nap. In [E40's timing series](../experiments/e40-native/#hosted-timing-results)
+   all five Mac samples finished within 163 ms of the target. The
+   largest foreground wait was 112 ms. Leave the guard experimental.
+   Windows submitted 240/240 pictures, but GStreamer audio fallback
+   timed out after 39.91 s. Trace startup and foreground stalls.
    In [four fresh pairs](../experiments/e47-frame-move/#fresh-external-reference)
    with sound, mpv x11 used 19.10% CPU and 80.82 MiB RSS vs stock
    gpui-av at 30.69% and 165.30 MiB. GPUI submitted 954/958 pictures.
@@ -288,6 +292,14 @@ Work in this order. Close an item with linked measurements or tests.
    to 36.40%, active RSS from 167.10 to 167.74 MiB and reported drops
    from eight to nine. Keep stock GPUI. Prioritize avoiding copies
    over adding an upstream accessor to recycle their destination.
+   [E50](../experiments/e50-planes/) isolates late I420 conversion
+   with the ordinary queue. Offer optional `gstreamer-planar` on the
+   platform and player crates. In four clean windowless pairs CPU
+   fell from 4.57% to 3.45% and RSS from 66.28 to 64.56 MiB without
+   drops. Paused CPU rose. With controls and sound, eight pairs gave
+   36.95% → 35.52% CPU, 167.38 → 165.46 MiB and 27 → 8 losses.
+   CPU rose in three of four repeat pairs. Keep default BGRA while
+   testing other formats, startup and performance under load.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
