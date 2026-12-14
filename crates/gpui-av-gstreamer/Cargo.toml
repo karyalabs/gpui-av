@@ -13,6 +13,8 @@ publish.workspace = true
 planar = []
 # Reduce decoded read-ahead on small local AVC movies. See E20.
 short-queue = []
+# Move the final NULL transition off GPUI after a confirmed pause. See E22.
+deferred-stop = []
 
 [lints]
 workspace = true

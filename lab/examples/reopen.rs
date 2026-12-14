@@ -14,9 +14,12 @@ fn main() {
         .nth(2)
         .map(|s| s.parse().expect("expected a cycle count"))
         .unwrap_or(100);
+    let close = std::env::args_os().skip(3).any(|a| a == "--close");
+    let audio = std::env::args_os().skip(3).any(|a| a == "--audio");
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_av_platform::init(cx);
         let source = Source::file(path);
+        let source = if audio { source.audio_only() } else { source };
         cx.spawn(async move |cx| {
             let ms = Duration::from_millis;
             for cycle in 1..=cycles {
@@ -44,12 +47,20 @@ fn main() {
                 }
                 let elapsed = started.elapsed().as_millis();
                 let weak = player.downgrade();
+                let closing = Instant::now();
+                let close_ms = close.then(|| {
+                    player.update(cx, |p, cx| p.close(cx));
+                    closing.elapsed().as_secs_f64() * 1000.
+                });
                 drop(player);
                 cx.background_executor().timer(ms(100)).await;
                 assert!(weak.upgrade().is_none());
                 let descriptors = std::fs::read_dir("/proc/self/fd").ok().map(Iterator::count);
                 let row = json!({
                     "cycle": cycle,
+                    "audio": audio,
+                    "close_ms": close_ms,
+                    "threads": std::fs::read_dir("/proc/self/task").ok().map(Iterator::count),
                     "open_to_100ms": elapsed,
                     "fds": descriptors,
                     "cpu_ms": (metrics::cpu_time().unwrap() - cpu).as_millis(),

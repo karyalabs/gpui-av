@@ -87,8 +87,15 @@ Work in this order. Close an item with linked measurements or tests.
    measured 79.26 MiB additional proportional memory at window creation,
    4.80 MiB at backend registration and 63.31 MiB at first video playback.
    Explicit close reduced second playback PSS from 177.91 to 168.56 MiB
-   while previous handles remained live. Measure synchronous teardown
-   delays on slower hardware. Continue measuring presentation.
+   while previous handles remained live. [E22](../experiments/e22-close/)
+   adds optional Linux `gpui-av-gstreamer/deferred-stop`. After confirmed
+   pause, one file pipeline can finish stopping on a GStreamer worker.
+   Backend video p95 close fell from 11.49 to 0.75 ms. Full player
+   median close fell from 5.41 to 1.45 ms for video and 3.61 to 0.68 ms
+   for audio. Video CPU moved from 36.62% to 37.06% and RSS from
+   175.74 to 173.22 MiB. Keep synchronous release by default. Check
+   the 47.49 ms audio outlier, immediate device reuse, exit and slow
+   hardware. Continue measuring presentation.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
    patch optional. Propose a minimal upstream GPUI change if it wins.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and

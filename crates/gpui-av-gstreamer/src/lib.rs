@@ -26,6 +26,13 @@
 //! cost of less scheduling slack. It leaves audio-only sessions and
 //! network buffering alone. Enable stats to confirm queue changes.
 //!
+//! On Linux, experimental `deferred-stop` allows one playing file at a
+//! time to finish teardown on a GStreamer worker after a confirmed pause.
+//! With this feature, close and last-handle drop may return while the file,
+//! decoder or audio output is still open. Leave it off when immediately
+//! reusing exclusive devices or unloading the host. Other sessions still
+//! stop synchronously. See experiments/e22-close for measurements.
+//!
 //! Set `GPUI_AV_GSTREAMER_STATS=1` before opening a session to log
 //! decoder factories with static output pads, negotiated formats and
 //! memory features, plus copy and paint counters at teardown. The caps

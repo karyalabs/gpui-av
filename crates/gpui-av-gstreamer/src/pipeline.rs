@@ -21,6 +21,8 @@ use crate::ffi::{self, Api, GstMessage};
 mod diagnostics;
 #[cfg(feature = "short-queue")]
 mod queue;
+#[cfg(all(target_os = "linux", feature = "deferred-stop"))]
+mod stop;
 
 /// Convert on the streaming thread for small AVC frames. Larger or
 /// unknown streams keep automatic parallelism. Both branches apply the
@@ -1025,10 +1027,17 @@ impl Pipeline {
 
 impl Drop for Pipeline {
     fn drop(&mut self) {
-        // SAFETY: stopping the pipeline joins its streaming threads, after
-        // which nothing calls back into us; then the references are dropped.
+        #[cfg(all(target_os = "linux", feature = "deferred-stop"))]
+        let deferred = stop::defer(self);
+        #[cfg(not(all(target_os = "linux", feature = "deferred-stop")))]
+        let deferred = false;
+
+        // SAFETY: we own both references. Either join streaming threads
+        // now or leave a separate reference with the stop callback.
         unsafe {
-            (self.api.gst.gst_element_set_state)(self.playbin, ffi::GST_STATE_NULL);
+            if !deferred {
+                (self.api.gst.gst_element_set_state)(self.playbin, ffi::GST_STATE_NULL);
+            }
             (self.api.gst.gst_object_unref)(self.bus);
             (self.api.gst.gst_object_unref)(self.playbin);
         }

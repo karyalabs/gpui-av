@@ -28,6 +28,8 @@ pub const GST_MAP_READ: c_int = 1;
 pub const GST_STATE_NULL: c_int = 1;
 pub const GST_STATE_PAUSED: c_int = 3;
 pub const GST_STATE_PLAYING: c_int = 4;
+#[cfg(all(target_os = "linux", feature = "deferred-stop"))]
+pub const GST_STATE_CHANGE_SUCCESS: c_int = 1;
 pub const GST_STATE_CHANGE_FAILURE: c_int = 0;
 
 pub const GST_SEEK_FLAG_FLUSH: c_int = 1 << 0;
@@ -286,6 +288,10 @@ library!(Gst {
     #[cfg(feature = "planar")]
     gst_mini_object_ref: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     gst_mini_object_unref: unsafe extern "C" fn(*mut c_void),
+    #[cfg(all(target_os = "linux", feature = "deferred-stop"))]
+    gst_element_get_state: unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int, u64) -> c_int,
+    #[cfg(all(target_os = "linux", feature = "deferred-stop"))]
+    gst_element_call_async: unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void, *mut c_void), *mut c_void, unsafe extern "C" fn(*mut c_void)),
     gst_element_set_state: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     gst_element_get_bus: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     gst_element_get_static_pad: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
