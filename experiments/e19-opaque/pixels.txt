@@ -1,0 +1,3 @@
+stock, patched and traced RGB SHA-256 83d5af2f2465632a6177d55b46ab6771efcd575b55be907fdb12568371d447ee
+foreground, background, faded (240, 100, 40) (20, 40, 80) (130, 70, 60)
+direct and blended batches 1 5
