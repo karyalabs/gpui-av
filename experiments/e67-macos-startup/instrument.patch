@@ -1,0 +1,156 @@
+--- a/crates/gpui-av/src/element.rs
++++ b/crates/gpui-av/src/element.rs
+@@ -209,4 +209,11 @@
+         });
+         if wants_frames {
++            eprintln!(
++                "request {}",
++                std::time::SystemTime::now()
++                    .duration_since(std::time::UNIX_EPOCH)
++                    .unwrap()
++                    .as_secs_f64()
++            );
+             window.request_animation_frame();
+         }
+--- a/crates/gpui-av-avfoundation/src/macos/session.rs
++++ b/crates/gpui-av-avfoundation/src/macos/session.rs
+@@ -126,4 +126,15 @@
+ }
+
++fn mark(event: &str) {
++    eprintln!(
++        "{} {}",
++        event,
++        std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .unwrap()
++            .as_secs_f64()
++    );
++}
++
+ impl AvSession {
+     #[allow(clippy::too_many_arguments)]
+@@ -162,4 +173,5 @@
+             (player, item, output)
+         };
++        mark("created");
+         let legible = Legible::attach(&item);
+         let notes = Rc::new(Notes::default());
+@@ -194,4 +206,7 @@
+         let weak = Rc::downgrade(&inner);
+         let poll = cx.spawn(async move |cx| {
++            let mut last = Instant::now();
++            let mut clock = false;
++            let mut available = false;
+             loop {
+                 cx.background_executor().timer(POLL_INTERVAL).await;
+@@ -200,5 +215,26 @@
+                     continue;
+                 };
++                let gap = last.elapsed();
++                last = Instant::now();
++                if gap.as_millis() > 45 {
++                    eprintln!("gap {}", gap.as_millis());
++                }
+                 inner.poll();
++                // Observe availability without copying a buffer or requesting a draw.
++                unsafe {
++                    if !clock && inner.player.currentTime().seconds() > 0.0 {
++                        mark("clock");
++                        clock = true;
++                    }
++                    if !available && let Some(output) = &inner.output {
++                        let t = output.itemTimeForMachAbsoluteTime(CVGetCurrentHostTime() as i64);
++                        if output.hasNewPixelBufferForItemTime(t) {
++                            mark("available");
++                            available = true;
++                        } else if inner.frame.is_some() {
++                            available = true;
++                        }
++                    }
++                }
+                 if inner.failed {
+                     break;
+@@ -377,4 +413,5 @@
+         }
+         if self.loaded.is_none() {
++            mark("ready");
+             self.on_loaded();
+             if self.failed {
+@@ -581,4 +618,7 @@
+         let frame: CFRetained<CVPixelBuffer> =
+             unsafe { CFRetained::from_raw(NonNull::new_unchecked(Retained::into_raw(frame))) };
++        if self.frame.is_none() {
++            mark("decoded");
++        }
+         self.count(shown_at);
+         self.frame = Some(frame);
+@@ -763,7 +803,14 @@
+             return;
+         }
++        if inner.frame.is_none() {
++            mark("paint");
++        }
++        let first = inner.frame.is_none();
+         inner.take_frame();
+         if let Some(frame) = &inner.frame {
+             window.paint_surface(placement.bounds, frame.clone());
++            if first {
++                mark("surface");
++            }
+         }
+         if inner
+--- a/crates/gpui-av-platform/examples/play.rs
++++ b/crates/gpui-av-platform/examples/play.rs
+@@ -20,4 +20,9 @@
+ impl Render for Player {
+     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        mark(if _window.is_visible() {
++            "render"
++        } else {
++            "hidden"
++        });
+         let state = self.player.read(cx).state().clone();
+         let status = match &state {
+@@ -49,5 +54,17 @@
+ }
+
++fn mark(event: &str) {
++    eprintln!(
++        "{} {}",
++        event,
++        std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .unwrap()
++            .as_secs_f64()
++    );
++}
++
+ fn main() {
++    mark("main");
+     let Some(target) = std::env::args().nth(1) else {
+         eprintln!("usage: play <file or URL>");
+@@ -66,7 +83,21 @@
+                 ..WindowOptions::default()
+             },
+-            move |_, cx| {
++            move |window, cx| {
++                window
++                    .observe_window_visibility(|state, _, _| {
++                        mark(if state.is_visible() {
++                            "visible"
++                        } else {
++                            "occluded"
++                        });
++                    })
++                    .detach();
++                mark("open");
+                 let player = media_player(source, cx);
+-                player.update(cx, |player, _| player.play());
++                mark("opened");
++                player.update(cx, |player, cx| {
++                    player.set_muted(true, cx);
++                    player.play()
++                });
+                 // Redraw when the player's state changes.
+                 cx.new(|cx| {

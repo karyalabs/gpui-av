@@ -82,7 +82,7 @@ at the player boundary. It does not require a native network operation to
 stop immediately. Linux additionally tested stalled headers and body reads.
 Live and adaptive stream switching remain unverified.
 
-Gate 6 covers the packaged host above, the [Matty pin](https://github.com/karyalabs/matty/blob/130b74d/docs/PINS.md#desktop-attachment-playback-check),
+Gate 6 covers the packaged host above, the [Matty pin](https://github.com/karyalabs/matty/blob/129364e70cc8c75f906eef3e531c0184ce26a161/docs/PINS.md#desktop-attachment-playback-check),
 [offline steps](desktop-release.md#build-a-consumer-from-the-packages),
 [system requirements](../README.md#desktop-prerequisites), version and
 license checks, CI and [candidate release notes](../CHANGELOG.md).
@@ -91,15 +91,24 @@ The optional controls never enter the standalone host dependency graph.
 Gates 3 and 5 remain open. The [macOS device run](desktop-release.md#macos-device-run-2026-12-14)
 on an M4 Max reproduced a cleanup regression. Closing during a seek left
 seven native items after ten cycles. Cancelling pending AVFoundation
-seeks before detaching the item brought this to zero. All 330 GPUI
-entities expired in a longer run. Without forced window activation, one
-launch missed the first three flashes before video recovered. Four
-subsequent launches showed picture within 0.5 s. The continuous and
-pause/resume retests captured all 14 pairs, sound first. Keep the
-intermittent startup delay open.
+seeks before detaching the item brought this to zero. At `bcecad5` all 330
+GPUI entities expired and no AVPlayer or AVPlayerItem remained two
+seconds after 110 cycles.
 
-Physical sound and lip sync, longer stability runs and the remaining
-[Matty and desktop device checks](desktop-release.md#device-checks)
+[E67](../experiments/e67-macos-startup/README.md) measured 40 GPUI and
+40 direct AVFoundation launches. None of 30 uncovered GPUI windows
+reproduced the six-second delay. All ten deliberately covered windows
+had a frame available within 371 ms and submitted one within 33 ms of
+reveal. Stock GPUI suspends display updates under full occlusion.
+Keep normal activation behavior. The earlier missed flashes lack
+visibility data and the cause of that launch remains open.
+
+The [follow-up](desktop-release.md#macos-retest-at-bcecad5) captured all
+14 cue pairs, picture 32–55 ms after sound. Matty's main-thread harness
+passed authenticated mock downloads, playback, switching and teardown.
+The disposable UI stopped audio on dismissal, channel change and
+sign-out. Physical sound and lip sync, longer stability runs, a seeded
+server and remaining [device checks](desktop-release.md#device-checks)
 still need verification. Windows CI used the GStreamer WAV fallback. Keep the
 mixed-rate GStreamer 1.26 audio issue open until the fix lands.
 
