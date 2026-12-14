@@ -120,6 +120,13 @@ Work in this order. Close an item with linked measurements or tests.
    mapping before changing buffers. Keep visible composition and real
    GPU sharing separate from windowless playback. Audio-only CPU was
    0.99% vs 1.05% with no sound card, RSS 52.94 vs 46.05 MiB.
+   [E32](../experiments/e32-relr/) tests packing Linux executable
+   relocations with LLD and glibc. Stock GPUI full-player RSS fell
+   from 170.61 to 169.50 MiB, windowless video from 66.33 to 64.91.
+   Full CPU moved from 35.13% to 33.90% with one remaining drop.
+   Windowless CPU rose from 4.33% to 4.82%. Keep this an optional
+   application build choice given loader requirements, slower first
+   picture and higher full-player p95 seek latency.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

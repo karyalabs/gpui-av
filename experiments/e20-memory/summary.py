@@ -18,6 +18,13 @@ def summarize(path):
     for name in (a, b):
         group = [r for r in rows if r[key] == name]
         summary = {"series": path.stem, key: name}
+        if any("executable_pss_kib" in row for row in rows):
+            sizes = {row.get("binary_bytes") for row in group}
+            samples = [row.get("executable_pss_kib") for row in group]
+            if len(sizes) != 1 or not all(isinstance(x, int) and x > 0 for x in [*sizes, *samples]):
+                raise ValueError(f"{path}: missing or inconsistent executable measurements")
+            summary["binary_bytes"] = sizes.pop()
+            summary["executable_pss_mib"] = round(median(samples) / 1024, 2)
         for phase in ("active_memory", "released_memory"):
             samples = [r[phase] for r in group]
             for sample in samples:
