@@ -147,6 +147,13 @@ Work in this order. Close an item with linked measurements or tests.
    The new runs still lost 48 pictures. Audit the packet timestamp
    span alongside drops for visible comparisons. Never infer a speedup
    from a run that stalls or fails to deliver the source cadence.
+   [E36](../experiments/e36-mappings/) attributes 7.90 MiB of the
+   windowless video PSS gap to executable mappings, including the host
+   and GPUI. The visible player used 38.41% CPU and 168.96 MiB RSS
+   vs mpv x11 at 20.80% and 79.76 MiB. Three of 960 pictures were lost.
+   LLVM and lavapipe alone occupied 25.38 MiB PSS. Separate the cost
+   of a running GPUI host from the cost of adding playback. Continue
+   profiling full-window composition and compare on physical GPUs.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
@@ -178,6 +185,11 @@ Work in this order. Close an item with linked measurements or tests.
    Investigate intermittent GStreamer audio metadata errors during
    E27 mixed-rate audio-only track switches and loops. E29 reproduced
    them on both builds despite correct reported track indices.
+   [E36](../experiments/e36-mappings/) compares audio-only playback
+   with mpv and adds a display-free [listen example](../crates/gpui-av-platform/examples/listen.rs).
+   Headless GPUI reduced median audio RSS from 53.54 to 52.15 MiB
+   across four pairs. CPU rose from 1.18% to 1.37%. Keep this launch
+   mode for standalone processes that never open windows.
 6. [ ] [Shared control design](../experiments/e12-transport/README.md)
    has an initial implementation. Keep the picture unobstructed, with
    a thin seek rail, buffered range, clear play target, aligned elapsed

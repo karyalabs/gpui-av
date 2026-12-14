@@ -81,6 +81,11 @@ music.update(cx, |player, _| player.play());
 ```
 
 Try `cargo run -p gpui-av-player --example audio -- song.wav`.
+For a standalone process with no window, run
+`cargo run -p gpui-av-platform --example listen -- song.wav`.
+The [listen example](crates/gpui-av-platform/examples/listen.rs)
+uses GPUI's headless event loop and exits on completion or failure.
+In an existing GPUI app, keep using your app's event loop.
 See [attachment integration and platform details](crates/gpui-av-player/README.md).
 
 ## Build your own controls

@@ -16,6 +16,7 @@ from pathlib import Path
 import psutil
 
 import thread_cpu
+import modules
 
 CLIP = Path("clips/real/Big Buck Bunny.mp4")
 DIGEST = "543a4ad9fef4c9e0004ec9482cb7225c2574b0f889291e8270b1c4d61dbc1ab8"
@@ -117,6 +118,8 @@ def sample(proc, ipc, args, started):
     start = time.monotonic()
     if args.threads:
         time.sleep(1)
+        if getattr(args, "modules", False):
+            details["module_pss_kib"] = modules.sample(proc)
         details["thread_cpu"] = thread_cpu.sample(proc.pid, args.display)
         time.sleep(max(0, 10 - (time.monotonic() - start)))
     else:
@@ -232,12 +235,16 @@ def gpui(args):
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env) as process:
             try:
                 time.sleep(4)
+                if getattr(args, "modules", False):
+                    mapping = modules.sample(psutil.Process(process.pid))
                 profile = thread_cpu.sample(process.pid, args.display)
                 output, _ = process.communicate(timeout=33)
                 if process.returncode:
                     raise subprocess.CalledProcessError(process.returncode, command)
                 row = json.loads(output)
                 row["thread_cpu"] = profile
+                if getattr(args, "modules", False):
+                    row["module_pss_kib"] = mapping
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -269,6 +276,8 @@ def main():
     parser.add_argument("--lifecycle", action="store_true", help="include startup, drift, idle, seek and teardown in GPUI video")
     parser.add_argument("--memory", action="store_true",
                         help="Linux smaps_rollup during playback and 500 ms after stop")
+    parser.add_argument("--modules", action="store_true",
+                        help="Linux PSS by executable and library near 4 s, enables --threads")
     parser.add_argument("--threads", action="store_true",
                         help="sample Linux thread CPU counters during eight seconds of playback")
     parser.add_argument("--display-pid", type=int,
@@ -287,6 +296,8 @@ def main():
     if args.display_pid is not None:
         if args.display_pid <= 0 or args.audio:
             parser.error("--display-pid requires a positive PID and video")
+        args.threads = True
+    if args.modules:
         args.threads = True
     if args.threads and sys.platform != "linux":
         parser.error("--threads requires Linux /proc")

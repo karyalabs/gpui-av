@@ -25,8 +25,9 @@ not peak memory or GPU allocations. Warm caches, driver versions,
 display scaling, audio routing and the compositor can change results.
 Do not subtract these values to estimate decoder cost.
 
-mpv reports renderer drops and decoder drops separately. GPUI counts
-pictures replaced or dropped by the sink. None measures scanout. The
+mpv reports renderer drops and decoder drops separately. GPUI tracks
+replacements and sink losses. Since [E35](../e35-accounting/), it
+also counts selected upstream video drops on single-video streams. None measures scanout. The
 mpv clock sample at the end is different from GPUI's worst measured
 frame timestamp offset from the playback clock. Neither verifies
 lip sync at a physical speaker. Startup to mpv playback-restart includes
@@ -51,6 +52,12 @@ On Linux, add `--memory` to `--audio` or `--lifecycle` to record
 private and proportional memory during playback and after stopping.
 Requires access to smaps_rollup for the lab process and mpv child.
 See [E20](../e20-memory/) for definitions, limits and reference data.
+
+On Linux add `--modules` to enable thread accounting and record
+proportional memory by executable and library just before sampling
+threads. It requires procfs smaps access to both players. Only library
+basenames and aggregate groups are recorded. Review these names
+before publishing. See [E36](../e36-mappings/) for limitations.
 
 On Linux add `--threads` for an eight-second CPU breakdown by thread
 name. The optional collector reads task statistics at two endpoints
