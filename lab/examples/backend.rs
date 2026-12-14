@@ -12,6 +12,8 @@ use std::{
 
 #[path = "support/captions.rs"]
 mod captions;
+#[path = "support/loading.rs"]
+mod loading;
 #[path = "support/memory.rs"]
 mod memory;
 #[path = "../src/metrics.rs"]
@@ -31,8 +33,29 @@ fn main() {
 }
 
 fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
+    if std::env::args().nth(2).as_deref() == Some("--probe-unused") {
+        let cpu = metrics::cpu_time().unwrap();
+        let initial = rss();
+        let started = Instant::now();
+        loading::init(cx);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            println!(
+                "{}",
+                json!({
+                    "seconds": started.elapsed().as_secs_f64(),
+                    "cpu_ms": (metrics::cpu_time().unwrap()-cpu).as_secs_f64()*1000.,
+                    "initial_mib": initial,
+                    "final_mib": rss(),
+                })
+            );
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+        return;
+    }
     let captions = std::env::args().nth(2).as_deref() == Some("--captions");
-    gpui_av_platform::init(cx);
+    loading::init(cx);
     let source = Source::file(path);
     let initial = rss();
     let started = Instant::now();

@@ -13,6 +13,8 @@ use serde_json::json;
 
 #[path = "support/captions.rs"]
 mod captions;
+#[path = "support/loading.rs"]
+mod loading;
 #[path = "support/memory.rs"]
 mod memory;
 #[path = "../src/metrics.rs"]
@@ -122,7 +124,7 @@ fn server_cpu() -> Option<f64> {
 fn main() {
     let path = std::env::args_os().nth(1).expect("pass the path to a film");
     gpui_platform::application().run(move |cx: &mut App| {
-        gpui_av_platform::init(cx);
+        loading::init(cx);
         let mode = std::env::args_os()
             .nth(2)
             .and_then(|s| s.into_string().ok());
