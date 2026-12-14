@@ -1080,7 +1080,7 @@ mod tests {
             ) -> Result<Box<dyn Session>, Error> {
                 let api = ffi::api().unwrap();
                 let uri = crate::native::file_uri(api, source.path().unwrap())?;
-                let pipeline = Pipeline::new(api, &uri, &[], None, None, false, events.clone())?;
+                let pipeline = Pipeline::new(api, &uri, &source, None, None, events.clone())?;
                 let session = GstSession::new(pipeline, None, events, cx);
                 self.0.replace(Rc::downgrade(&session.inner));
                 Ok(Box::new(session))

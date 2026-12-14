@@ -16,7 +16,12 @@ cargo run -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4"
 ```
 
 The sample is *Big Buck Bunny*, © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
-You can also pass a file or URL of your own.
+You can also pass a file or URL of your own. For an individual local
+video on Linux, append `--low-memory` after the path. The same option
+in an app is `Source::file(path).prefer_low_memory()`. GStreamer can
+reduce read-ahead for small H.264 MP4s and decoder parallelism for
+small H.264 MKVs. This can increase CPU use or seek latency. Other
+sources and backends keep their existing behavior.
 
 ## Embed in a desktop app
 

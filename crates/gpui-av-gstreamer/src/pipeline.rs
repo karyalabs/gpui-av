@@ -21,7 +21,7 @@ use crate::ffi::{self, Api, GstMessage};
 pub(crate) const CUE_LIMIT: c_uint = 8;
 
 mod diagnostics;
-#[cfg(feature = "short-queue")]
+#[cfg(any(target_os = "linux", feature = "short-queue"))]
 mod queue;
 #[cfg(all(target_os = "linux", feature = "deferred-stop"))]
 mod stop;
@@ -255,6 +255,15 @@ pub(crate) enum VideoHint {
     MatroskaAvc(u32, u32, Duration),
 }
 
+/// Runtime policy is per source. Cargo features can still enable each
+/// optimization independently for a whole application.
+pub(crate) fn compact_file(source: &gpui_av::Source) -> bool {
+    cfg!(target_os = "linux")
+        && source.prefers_low_memory()
+        && source.path().is_some()
+        && !source.is_audio_only()
+}
+
 impl VideoHint {
     fn serial(&self) -> bool {
         match self {
@@ -275,15 +284,15 @@ impl Pipeline {
     pub fn new(
         api: &'static Api,
         uri: &str,
-        headers: &[(String, String)],
+        source: &gpui_av::Source,
         proxy: Option<&gpui_av_remux::HlsProxy>,
         hint: Option<VideoHint>,
-        audio_only: bool,
         events: gpui_av::EventSink,
     ) -> Result<Self, Error> {
+        let audio_only = source.is_audio_only();
         let (uri, headers) = match proxy {
             Some(proxy) => (proxy.url(), &[][..]),
-            None => (uri, headers),
+            None => (uri, source.headers()),
         };
         let serial_decode = hint.as_ref().is_some_and(VideoHint::serial);
         let video = match hint {
@@ -325,8 +334,12 @@ impl Pipeline {
                 diagnostics::watch_decoders(api, playbin);
             }
 
-            #[cfg(feature = "short-queue")]
-            if serial && local && !audio_only {
+            #[cfg(any(target_os = "linux", feature = "short-queue"))]
+            if serial
+                && local
+                && !audio_only
+                && (cfg!(feature = "short-queue") || compact_file(source))
+            {
                 queue::watch(api, playbin);
             }
             if serial_decode {
@@ -1783,6 +1796,19 @@ mod tests {
         assert!(!hint(1920, 1080, 41_666_667));
         assert!(!hint(u32::MAX, u32::MAX, 41_666_667));
         assert!(!hint(0, 360, 41_666_667));
+    }
+
+    #[test]
+    fn compact_policy_only_applies_to_requested_local_video() {
+        use gpui_av::Source;
+        let ordinary = Source::file("clip.mp4");
+        let compact = ordinary.clone().prefer_low_memory();
+        assert_eq!(compact_file(&compact), cfg!(target_os = "linux"));
+        assert!(!compact_file(&ordinary));
+        assert!(!compact_file(&compact.audio_only()));
+        assert!(!compact_file(
+            &Source::url("https://example.org/a.mp4").prefer_low_memory()
+        ));
     }
 
     #[test]

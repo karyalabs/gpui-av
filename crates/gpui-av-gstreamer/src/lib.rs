@@ -21,6 +21,10 @@
 //! Resuming flushes that request immediately. Playing and network seeks
 //! continue to dispatch immediately.
 //!
+//! On Linux, [`gpui_av::Source::prefer_low_memory`] requests the
+//! `short-queue` and `mkv-workers` policies for one source, without
+//! changing conversion or requiring either Cargo feature.
+//!
 //! The experimental `mkv-workers` feature extends the local SD AVC MP4
 //! worker limit to Matroska with one video track and a declared frame
 //! period of at least 33,333,333 ns in the first 8 KiB. For Matroska
@@ -207,7 +211,7 @@ mod native {
                     if let Ok(Some(info)) = gpui_av_remux::mp4_video_info(&mut reader) {
                         return Some(VideoHint::Mp4(info));
                     }
-                    if !cfg!(feature = "mkv-workers") {
+                    if !cfg!(feature = "mkv-workers") && !crate::pipeline::compact_file(&source) {
                         return None;
                     }
                     reader.rewind().ok()?;
@@ -215,15 +219,7 @@ mod native {
                         gpui_av_remux::matroska_avc_geometry(reader.fill_buf().ok()?)?;
                     Some(VideoHint::MatroskaAvc(w, h, period))
                 });
-            let pipeline = Pipeline::new(
-                api,
-                &uri,
-                source.headers(),
-                proxy.as_ref(),
-                info,
-                source.is_audio_only(),
-                events.clone(),
-            )?;
+            let pipeline = Pipeline::new(api, &uri, &source, proxy.as_ref(), info, events.clone())?;
             Ok(Box::new(GstSession::new(pipeline, proxy, events, cx)))
         }
     }

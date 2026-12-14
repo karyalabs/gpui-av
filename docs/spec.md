@@ -353,6 +353,13 @@ Work in this order. Close an item with linked measurements or tests.
    diagnostic only. Preserve host policy and the default CPU target.
    In four more pairs, mpv x11 used 18.85% CPU and 80.92 MiB
    against gpui-av at 29.38% and 166.63 MiB with this setting.
+   [E58](../experiments/e58-queue/) isolates the short decoded queue
+   with sound. Windowless CPU fell from 6.06% to 4.72% and RSS from
+   66.18 to 64.53 MiB. Full player RSS fell from 167.04 to 165.61 MiB
+   and losses from 15 to 6. CPU rose from 34.34% to 34.83%.
+   Offer `Source::prefer_low_memory` per file on Linux with stock GPUI.
+   Apply E20 to eligible MP4s and E53 to eligible MKVs. Keep ordinary
+   buffering and conversion defaults. Test physical sync under load.
    One default E27 rerun produced 148 audio metadata diagnostics
    during audio-only playback. Keep track switching under test.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
