@@ -77,6 +77,11 @@ Work in this order. Close an item with linked measurements or tests.
    WASAPI timed out. Keep physical sound delivery open. Windows video
    delivered 240/240 pictures and 20/20 exact seeks. Hosted macOS
    video again exceeded the time window and lost 29 pictures.
+   [E63](../experiments/e63-cadence/) reconciled all 427 and 284 source
+   intervals in two long hosted Mac runs with zero reported losses.
+   Both missed the ten-second window. Read CPU at timer wake, record
+   the independent RSS read interval and verify presentation timestamps
+   against the pinned film. Keep late callbacks out of comparisons.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and
