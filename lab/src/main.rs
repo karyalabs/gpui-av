@@ -306,9 +306,13 @@ async fn run_unattended(
             let mut summary = format!("bench: {} passed, {} failed", report.passed, report.failed);
             for result in report.results.iter().filter(|result| !result.pass) {
                 summary += &format!(
-                    "\n  {} on {}: {}",
+                    "\n  {} on {} (requested {}, initially {}, startup {:.2} ms, timeout phase {}): {}",
                     result.clip,
                     result.backend,
+                    result.requested_backend,
+                    result.initial_backend,
+                    result.startup_ms,
+                    result.timeout_phase.unwrap_or("none"),
                     result.problems.join("; ")
                 );
             }

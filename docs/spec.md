@@ -371,6 +371,10 @@ Work in this order. Close an item with linked measurements or tests.
    authenticated streaming, cancellation, bad input and offline recovery
    through each available backend. Include real audio output, first paint,
    p95 seek-to-picture and sync after seek. Publish failures by platform.
+   [E60](../experiments/e60-fallback/) separates the requested backend,
+   initial child and final child after asynchronous fallback. Record the
+   timeout phase before attributing a Windows VP9 failure to a decoder.
+   The Linux VP9 diagnostic passed on first open, retry and reopen.
    [E59](../experiments/e59-playlists/) shares one immutable URL between
    both proxy indexes and requests. With 20,004 synthetic HLS segments,
    median paired RSS fell about 1 MiB for short URLs and 4.66 MiB
