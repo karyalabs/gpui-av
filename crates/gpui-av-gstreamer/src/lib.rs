@@ -16,6 +16,11 @@
 //! gpui_av::set_default_backend(Rc::new(GStreamerBackend::new()), cx);
 //! ```
 //!
+//! While a local file is paused, seek requests before the next foreground
+//! task runs share a single native seek to the last requested target.
+//! Resuming flushes that request immediately. Playing and network seeks
+//! continue to dispatch immediately.
+//!
 //! The experimental `planar` Cargo feature lets 64-bit Linux sessions
 //! negotiate progressive 8-bit I420 for small local AVC files and defer
 //! conversion until a display image is needed. The default remains BGRA.

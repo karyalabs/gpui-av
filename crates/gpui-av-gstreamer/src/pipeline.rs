@@ -202,7 +202,7 @@ pub(crate) struct Pipeline {
     pub shared: Arc<Shared>,
     source_setup: Option<Arc<SourceSetup>>,
     /// A local file: all of it is there to play.
-    local: bool,
+    pub(crate) local: bool,
     /// Where playbin sends the selected text track.
     text_sink: Option<Object>,
     /// The colour put in place of the decoder's, when the bin sets one.

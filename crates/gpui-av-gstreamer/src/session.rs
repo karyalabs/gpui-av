@@ -28,6 +28,7 @@ const SETTLE: Duration = Duration::from_millis(250);
 pub(crate) struct GstSession {
     inner: Rc<RefCell<Inner>>,
     _poll: Task<()>,
+    foreground: gpui::ForegroundExecutor,
 }
 
 struct Inner {
@@ -49,7 +50,7 @@ struct Inner {
     buffering: bool,
     /// The pipeline's own state.
     current: c_int,
-    /// A seek asked for before the media loaded.
+    /// Latest seek before loading or before the next paused dispatch.
     pending_seek: Option<Duration>,
     /// Track choices made before the streams were known.
     pending_tracks: Vec<(TrackKind, Option<usize>)>,
@@ -166,7 +167,11 @@ impl GstSession {
                 }
             }
         });
-        Self { inner, _poll: poll }
+        Self {
+            inner,
+            _poll: poll,
+            foreground: cx.foreground_executor().clone(),
+        }
     }
 }
 
@@ -349,9 +354,7 @@ impl Inner {
             self.apply_track(kind, index);
         }
         self.send_info();
-        if let Some(position) = self.pending_seek.take() {
-            self.seek_to(position);
-        }
+        self.flush_seek();
         if self.wants_play {
             self.pipeline.set_state(ffi::GST_STATE_PLAYING);
         }
@@ -392,6 +395,15 @@ impl Inner {
         self.ended = true;
         self.wants_play = false;
         self.pipeline.set_state(ffi::GST_STATE_PAUSED);
+    }
+
+    fn flush_seek(&mut self) {
+        if self.loaded
+            && !self.failed
+            && let Some(position) = self.pending_seek.take()
+        {
+            self.seek_to(position);
+        }
     }
 
     fn seek_to(&mut self, position: Duration) {
@@ -556,6 +568,7 @@ impl Session for GstSession {
             }
         }
         inner.started = true;
+        inner.flush_seek();
         inner.wants_play = true;
         inner.drift_from = Some(Instant::now() + SETTLE);
         if !inner.buffering {
@@ -583,11 +596,28 @@ impl Session for GstSession {
         if inner.ended {
             inner.ended = false;
         }
-        if inner.loaded {
-            inner.seek_to(position);
-        } else {
-            inner.pending_seek = Some(position);
+        if inner.loaded
+            && inner.pipeline.local
+            && inner.reported == PlaybackState::Paused
+            && !inner.wants_play
+        {
+            // A host can submit several targets in one event. Flush only
+            // the final one before resuming or on the next foreground turn.
+            if inner.pending_seek.replace(position).is_none() {
+                let weak = Rc::downgrade(&self.inner);
+                self.foreground
+                    .spawn(async move {
+                        if let Some(inner) = weak.upgrade() {
+                            let mut inner = inner.borrow_mut();
+                            inner.flush_seek();
+                        }
+                    })
+                    .detach();
+            }
+            return;
         }
+        inner.pending_seek = Some(position);
+        inner.flush_seek();
         inner.poll();
     }
 
@@ -630,6 +660,12 @@ impl Session for GstSession {
         if !inner.loaded {
             return inner.pending_seek.unwrap_or_default();
         }
+        if let Some(target) = inner.pending_seek {
+            return inner
+                .pipeline
+                .duration()
+                .map_or(target, |end| target.min(end));
+        }
         if let Some(position) = inner.seeking {
             return position;
         }
@@ -656,6 +692,7 @@ impl Session for GstSession {
             inner.presented,
             counts.dropped.load(Ordering::Relaxed) + inner.sink_dropped,
         );
+        stats.last_frame_pts = inner.shown.as_ref().and_then(|(pts, _)| *pts);
         stats.frames_unmounted = counts.unmounted.load(Ordering::Relaxed);
         match inner.max_drift {
             Some(drift) => stats.with_max_drift(drift),
@@ -810,6 +847,91 @@ mod tests {
             assert_eq!(p.state(), &PlaybackState::Paused);
             assert!(p.position().abs_diff(Duration::from_secs(3)) < Duration::from_millis(250));
         });
+    }
+
+    #[gpui::test]
+    #[ignore = "needs GStreamer and a seekable GPUI_AV_CLIP longer than five seconds"]
+    fn paused_file_bursts_keep_the_last_target(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let source = Source::file(std::env::var_os("GPUI_AV_CLIP").expect("GPUI_AV_CLIP"));
+        let seconds = Duration::from_secs;
+        for audio in [false, true] {
+            let file = if audio {
+                source.clone().audio_only()
+            } else {
+                source.clone()
+            };
+            let player = cx.new(|cx| {
+                let mut p =
+                    VideoPlayer::with_backend(file, Rc::new(crate::GStreamerBackend::new()), cx);
+                p.set_muted(true, cx);
+                p.pause();
+                p
+            });
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let _subscription = cx.update(|cx| {
+                cx.subscribe(&player, {
+                    let events = events.clone();
+                    move |_, event, _| {
+                        if let PlayerEvent::Seeked(target) = event {
+                            events.borrow_mut().push(*target);
+                        }
+                    }
+                })
+            });
+            let start = Instant::now();
+            for (step, target) in [0, 3, 1].into_iter().enumerate() {
+                if step != 0 {
+                    player.update(cx, |p, _| {
+                        p.seek(Duration::MAX);
+                        assert_eq!(Some(p.position()), p.duration());
+                        p.seek(seconds(4));
+                        p.seek(seconds(target));
+                        assert_eq!(p.position(), seconds(target));
+                        if step == 2 {
+                            p.play();
+                        }
+                    });
+                }
+                loop {
+                    cx.executor().advance_clock(Duration::from_millis(10));
+                    cx.run_until_parked();
+                    let ready = player.read_with(cx, |p, _| {
+                        assert!(
+                            !matches!(p.state(), PlaybackState::Failed(_)),
+                            "{:?}",
+                            p.state()
+                        );
+                        if step == 2 {
+                            p.state() == &PlaybackState::Playing
+                                && p.position() > seconds(1)
+                                && p.position() < seconds(2)
+                        } else {
+                            p.state() == &PlaybackState::Paused
+                                && p.position().abs_diff(seconds(target))
+                                    < Duration::from_millis(100)
+                        }
+                    });
+                    if ready && events.borrow().len() == step {
+                        break;
+                    }
+                    assert!(
+                        start.elapsed() < seconds(10),
+                        "step {step}, audio={audio}, events {events:?}"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            assert_eq!(&*events.borrow(), &[seconds(3), seconds(1)]);
+            player.update(cx, |p, cx| {
+                p.pause();
+                p.seek(seconds(2));
+                p.close(cx);
+            });
+            cx.run_until_parked();
+            player.read_with(cx, |p, _| assert_eq!(p.state(), &PlaybackState::Closed));
+            assert_eq!(events.borrow().len(), 2);
+        }
     }
 
     #[gpui::test]

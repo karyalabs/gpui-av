@@ -591,6 +591,7 @@ impl Inner {
 
     fn count(&mut self, shown_at: Option<Duration>) {
         self.stats.frames_presented += 1;
+        self.stats.last_frame_pts = shown_at;
         // SAFETY: a plain property read.
         let playing =
             unsafe { self.player.timeControlStatus() } == AVPlayerTimeControlStatus::Playing;
