@@ -13,6 +13,8 @@ publish.workspace = true
 planar = []
 # Reduce decoded read-ahead on small local AVC movies. See E20.
 short-queue = []
+# Limit decoder workers for small AVC videos in local Matroska files. See E53.
+mkv-workers = []
 # Move the final NULL transition off GPUI after a confirmed pause. See E22.
 deferred-stop = []
 

@@ -70,9 +70,12 @@ apply across the build. Neither requires a GPUI patch or overlay.
   Linux pairs](experiments/e50-planes/) the median paired saving was
   2.14 MiB with controls and sound. CPU results varied.
 - `gstreamer-low-memory` also shortens the decoded queue on eligible
-  local SD H.264 streams. [E41](experiments/e41-combined/) measured
-  about 4 MiB saved with an earlier build. Paused seeks could take
-  longer. These measurements come from separate comparisons.
+  local SD H.264 MP4s. [E41](experiments/e41-combined/) measured
+  about 4 MiB saved with an earlier build. For small local H.264 MKVs
+  up to 30 fps it can limit decoder workers. [E53](experiments/e53-workers/)
+  saved 7.99 MiB in the median matched player comparison with equal
+  frame counts. Full-player CPU, seek time and clock drift increased.
+  Both paths are experimental.
 
 ```sh
 cargo run --release -p gpui-av-player --features gstreamer-planar --example player -- "clips/real/Big Buck Bunny.mp4"

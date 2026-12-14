@@ -21,6 +21,12 @@
 //! Resuming flushes that request immediately. Playing and network seeks
 //! continue to dispatch immediately.
 //!
+//! The experimental `mkv-workers` feature extends the local SD AVC MP4
+//! worker limit to Matroska with one video track and a declared frame
+//! period of at least 33,333,333 ns in the first 8 KiB. For Matroska
+//! it limits avdec_h264 to one worker and leaves conversion automatic.
+//! The optional planar and short-queue optimizations remain MP4-only.
+//!
 //! The experimental `planar` Cargo feature lets 64-bit Linux sessions
 //! negotiate progressive 8-bit I420 for small local AVC files and defer
 //! conversion until a display image is needed. The default remains BGRA.
@@ -67,13 +73,14 @@ pub use native::GStreamerBackend;
 #[cfg(not(target_family = "wasm"))]
 mod native {
     use std::ffi::{CString, c_void};
+    use std::io::{BufRead, Seek};
     use std::path::Path;
 
     use gpui::App;
     use gpui_av::{Backend, Error, ErrorKind, EventSink, Location, Session, Source};
 
     use crate::ffi::{self, Api};
-    use crate::pipeline::Pipeline;
+    use crate::pipeline::{Pipeline, VideoHint};
     use crate::session::GstSession;
     use crate::soup::SoupFetch;
     use gpui_av_remux::HlsProxy;
@@ -196,9 +203,17 @@ mod native {
                 .filter(|_| !source.is_audio_only())
                 .and_then(|path| {
                     let file = std::fs::File::open(path).ok()?;
-                    gpui_av_remux::mp4_video_info(&mut std::io::BufReader::new(file))
-                        .ok()
-                        .flatten()
+                    let mut reader = std::io::BufReader::new(file);
+                    if let Ok(Some(info)) = gpui_av_remux::mp4_video_info(&mut reader) {
+                        return Some(VideoHint::Mp4(info));
+                    }
+                    if !cfg!(feature = "mkv-workers") {
+                        return None;
+                    }
+                    reader.rewind().ok()?;
+                    let (w, h, period) =
+                        gpui_av_remux::matroska_avc_geometry(reader.fill_buf().ok()?)?;
+                    Some(VideoHint::MatroskaAvc(w, h, period))
                 });
             let pipeline = Pipeline::new(
                 api,
