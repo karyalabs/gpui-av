@@ -60,8 +60,6 @@ pub struct PlayerView {
     audio_only: bool,
     fullscreen: bool,
     overlay: bool,
-    controls_only: bool,
-    ticker: Option<Task<()>>,
 }
 
 impl Focusable for PlayerView {
@@ -94,12 +92,8 @@ impl PlayerView {
 
     /// Attach controls without changing the player's current settings.
     pub fn new(player: Entity<VideoPlayer>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&player, |this, _, cx| {
-            this.update_ticker(cx);
-            cx.notify();
-        })
-        .detach();
-        let mut this = Self {
+        cx.observe(&player, |_, _, cx| cx.notify()).detach();
+        Self {
             audio_only: player.read(cx).is_audio_only(),
             player,
             focus: cx.focus_handle(),
@@ -109,11 +103,7 @@ impl PlayerView {
             adjusting_volume: false,
             fullscreen: false,
             overlay: false,
-            controls_only: false,
-            ticker: None,
-        };
-        this.update_ticker(cx);
-        this
+        }
     }
 
     /// Offer a fullscreen button and F/Escape shortcuts for the entire
@@ -133,45 +123,6 @@ impl PlayerView {
     /// The underlying entity, for host commands and event subscriptions.
     pub fn player(&self) -> &Entity<VideoPlayer> {
         &self.player
-    }
-
-    fn update_ticker(&mut self, cx: &mut Context<Self>) {
-        // In-scene video already repaints for each picture. Overlays
-        // and audio need a clock only while playback advances. The
-        // overlay preference takes effect at paint, after construction.
-        let player = self.player.read(cx);
-        let needed = player.state() == &PlaybackState::Playing
-            && (self.audio_only
-                || self.controls_only
-                || self.overlay
-                || player.natural_size().is_none()
-                || player.presenter() == "overlay");
-        if !needed {
-            self.ticker = None;
-        } else if self.ticker.is_none() {
-            self.ticker = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(250))
-                        .await;
-                    if this
-                        .update(cx, |this, cx| {
-                            let player = this.player.read(cx);
-                            if this.audio_only
-                                || this.controls_only
-                                || player.natural_size().is_none()
-                                || player.presenter() == "overlay"
-                            {
-                                cx.notify();
-                            }
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }));
-        }
     }
 
     fn run(&mut self, command: Command, cx: &mut Context<Self>) {
@@ -633,9 +584,6 @@ impl PlayerView {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.overlay && self.ticker.is_none() {
-            self.update_ticker(cx);
-        }
         let player = self.player.read(cx);
         if player.state() == &PlaybackState::Closed {
             return div().id("player").w_full();
@@ -682,33 +630,40 @@ impl Render for PlayerView {
             .children(status.map(|s| div().pt_1().text_color(rgb(0xd4d5da)).child(s)))
             .child(self.timeline(cx))
             .child(self.controls(window, cx));
-        let view = cx.weak_entity();
-        let previous = self.controls_only;
+        let playing = player.state() == &PlaybackState::Playing;
         let natural = player.natural_size();
+        let overlay = self.overlay || player.presenter() == "overlay";
+        let view = cx.weak_entity();
         div()
             .on_children_prepainted(move |children, window, cx| {
-                // A scrolling parent can leave the timeline visible after
-                // the picture stops driving redraws. Only tick in that strip.
-                let [picture, bar] = children.as_slice() else {
+                if !playing {
+                    return;
+                }
+                let Some((bar, pictures)) = children.split_last() else {
                     return;
                 };
                 let mask = window.content_mask().bounds;
-                let controls_only = !bar.intersect(&mask).is_empty()
-                    && natural.is_some_and(|size| {
-                        if picture.is_empty() || size.width == 0 || size.height == 0 {
-                            return true;
-                        }
-                        let pixels =
-                            size.map(|n| gpui::DevicePixels(i32::try_from(n).unwrap_or(i32::MAX)));
-                        let fitted = gpui::ObjectFit::Contain.get_bounds(*picture, pixels);
-                        fitted.intersect(&mask).is_empty()
-                    });
-                if controls_only != previous {
-                    let _ = view.update(cx, |this, cx| {
-                        this.controls_only = controls_only;
-                        this.update_ticker(cx);
-                    });
+                if bar.intersect(&mask).is_empty() {
+                    return;
                 }
+                let picture_visible =
+                    pictures
+                        .first()
+                        .zip(natural)
+                        .is_some_and(|(picture, size)| {
+                            if picture.is_empty() || size.width == 0 || size.height == 0 {
+                                return false;
+                            }
+                            let pixels = size
+                                .map(|n| gpui::DevicePixels(i32::try_from(n).unwrap_or(i32::MAX)));
+                            let fitted = gpui::ObjectFit::Contain.get_bounds(*picture, pixels);
+                            !fitted.intersect(&mask).is_empty()
+                        });
+                if picture_visible && !overlay {
+                    // In-scene video already repaints on each frame.
+                    return;
+                }
+                mount_clock(window, cx, &view, picture_visible);
             })
             .id("player")
             .w_full()
@@ -747,6 +702,51 @@ impl Render for PlayerView {
             .children(picture)
             .child(bar)
     }
+}
+
+// Element state owns the clock for this mount. GPUI drops the task on
+// the first frame without a visible bar, even for a retained view.
+fn mount_clock(
+    window: &mut Window,
+    cx: &mut App,
+    view: &gpui::WeakEntity<PlayerView>,
+    overlay_only: bool,
+) {
+    let key = if overlay_only {
+        "overlay-clock"
+    } else {
+        "bar-clock"
+    };
+    window.with_global_id(key.into(), |id, window| {
+        window.with_element_state(id, |clock: Option<Task<()>>, _| {
+            (
+                (),
+                clock.unwrap_or_else(|| start_clock(cx, view.clone(), overlay_only)),
+            )
+        });
+    });
+}
+
+fn start_clock(cx: &App, view: gpui::WeakEntity<PlayerView>, overlay_only: bool) -> Task<()> {
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let result = view.update(cx, |this, cx| {
+                let player = this.player.read(cx);
+                // An overlay request can fall back to in-scene video at paint time.
+                if player.state() == &PlaybackState::Playing
+                    && (!overlay_only || player.presenter() == "overlay")
+                {
+                    cx.notify();
+                }
+            });
+            if result.is_err() {
+                break;
+            }
+        }
+    })
 }
 
 fn clock(time: Duration) -> String {

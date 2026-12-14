@@ -1,5 +1,5 @@
 //! Keep the full PlayerView in layout and move it outside a clipping parent.
-//! Pass --check to require zero presentation while it is fully clipped.
+//! Pass --audio for a sound-only session, --check to require zero presentation while it is fully clipped.
 use gpui::{
     App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Render, Styled, Window,
     WindowBounds, WindowOptions, div, px, size,
@@ -17,6 +17,7 @@ struct View {
     controls: Entity<PlayerView>,
     top: f32,
     renders: u64,
+    mounted: bool,
 }
 
 impl Render for View {
@@ -29,16 +30,15 @@ impl Render for View {
                 .left_0()
                 .w(px(800.))
                 .h(px(530.))
-                .child(self.controls.clone()),
+                .children(self.mounted.then(|| self.controls.clone())),
         )
     }
 }
 
 fn main() {
     let path = std::env::args_os().nth(1).expect("pass a file");
-    let check = std::env::args_os()
-        .nth(2)
-        .is_some_and(|arg| arg == "--check");
+    let check = std::env::args_os().skip(2).any(|arg| arg == "--check");
+    let audio = std::env::args_os().skip(2).any(|arg| arg == "--audio");
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_av_platform::init(cx);
         let bounds = Bounds::centered(None, size(px(800.), px(530.)), cx);
@@ -49,7 +49,10 @@ fn main() {
                 ..WindowOptions::default()
             },
             move |_, cx| {
-                let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
+                let source = Source::file(path);
+                let player = cx.new(|cx| {
+                    VideoPlayer::new(if audio { source.audio_only() } else { source }, cx)
+                });
                 player.update(cx, |p, cx| {
                     p.set_muted(true, cx);
                     p.play();
@@ -61,6 +64,7 @@ fn main() {
                     controls,
                     top: 0.,
                     renders: 0,
+                    mounted: true,
                 })
             },
         );
@@ -76,7 +80,61 @@ fn main() {
             let ms = Duration::from_millis;
             cx.background_executor().timer(ms(3000)).await;
             let (visible, _, _) = view.read_with(cx, snapshot);
-            assert!(visible.frames_presented > 0);
+            assert_eq!(visible.frames_presented == 0, audio);
+            if audio {
+                let mut row =
+                    json!({"audio":true, "backend":player.read_with(cx, |p, _| p.backend_name())});
+                for (phase, top, mounted, length) in [
+                    ("visible", 0., true, 2000),
+                    ("clipped", 550., true, 10000),
+                    ("detached", 0., false, 2000),
+                    ("partial", 498., true, 2000),
+                ] {
+                    view.update(cx, |v, cx| {
+                        v.top = top;
+                        v.mounted = mounted;
+                        cx.notify();
+                    });
+                    cx.background_executor().timer(ms(400)).await;
+                    let (_, position, renders) = view.read_with(cx, snapshot);
+                    let cpu = metrics::cpu_time().unwrap();
+                    let wall = Instant::now();
+                    cx.background_executor().timer(ms(length)).await;
+                    let seconds = wall.elapsed().as_secs_f64();
+                    let used = (metrics::cpu_time().unwrap() - cpu).as_secs_f64();
+                    let (stats, finish, last) = view.read_with(cx, snapshot);
+                    assert_eq!(stats.frames_presented, 0);
+                    assert!(finish.abs_diff(position + ms(length)) < ms(250));
+                    if phase == "visible" || phase == "partial" {
+                        assert!(last > renders, "timeline stopped during {phase}");
+                    } else if check {
+                        assert_eq!(last, renders, "unnecessary renders during {phase}");
+                    }
+                    row[phase] = json!({
+                        "renders":last-renders, "cpu_percent":100.*used/seconds,
+                        "media_seconds":(finish-position).as_secs_f64(), "seconds":seconds,
+                        "rss_mib":metrics::resident_memory().unwrap() as f64 / 1048576.,
+                        "presented":stats.frames_presented, "dropped":stats.frames_dropped
+                    });
+                }
+                player.update(cx, |p, _| p.pause());
+                cx.background_executor().timer(ms(250)).await;
+                player.update(cx, |p, _| p.seek(ms(8000)));
+                cx.background_executor().timer(ms(500)).await;
+                let paused = player.read_with(cx, |p, _| {
+                    assert_eq!(p.state(), &PlaybackState::Paused);
+                    assert!(p.position().abs_diff(ms(8000)) < ms(250));
+                    p.position()
+                });
+                player.update(cx, |p, _| p.play());
+                cx.background_executor().timer(ms(1000)).await;
+                let (_, resumed, _) = view.read_with(cx, snapshot);
+                assert!(resumed > paused + ms(500));
+                row["resumed_seconds"] = json!((resumed - paused).as_secs_f64());
+                println!("{row}");
+                cx.update(|cx| cx.quit());
+                return;
+            }
             view.update(cx, |v, cx| {
                 v.top = 550.;
                 cx.notify();

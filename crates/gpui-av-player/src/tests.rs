@@ -93,6 +93,19 @@ fn setup(cx: &mut TestAppContext) -> (Entity<PlayerView>, Rc<Record>, &mut Visua
     (view, log, cx)
 }
 
+// Observe actual notifications over one clock interval. Keep the player
+// state fixed so unrelated state changes cannot supply a false tick.
+fn ticks(view: &Entity<PlayerView>, cx: &TestAppContext) -> bool {
+    let notified = Rc::new(Cell::new(false));
+    let _watch = cx.update(|cx| {
+        let notified = notified.clone();
+        cx.observe(view, move |_, _| notified.set(true))
+    });
+    cx.executor().advance_clock(Duration::from_millis(260));
+    cx.run_until_parked();
+    notified.get()
+}
+
 #[gpui::test]
 fn focused_shortcuts_drive_the_original_player(cx: &mut TestAppContext) {
     let (view, log, cx) = setup(cx);
@@ -103,8 +116,8 @@ fn focused_shortcuts_drive_the_original_player(cx: &mut TestAppContext) {
         assert_eq!(player.state(), &PlaybackState::Playing);
         assert_eq!(player.volume(), 0.95);
         assert!(player.muted() && player.looping());
-        assert!(view.ticker.is_none());
     });
+    assert!(!ticks(&view, cx));
     assert_eq!(
         log.seeks.borrow().as_slice(),
         [20, 13, 0].map(Duration::from_secs)
@@ -195,10 +208,10 @@ fn live_audio_has_a_clock_while_playing_and_no_relative_seek(cx: &mut TestAppCon
     cx.run_until_parked();
     cx.simulate_keystrokes("right");
     assert!(log.seeks.borrow().is_empty());
-    assert!(view.read_with(cx, |view, _| view.ticker.is_some()));
+    assert!(ticks(&view, cx));
     sink.state(PlaybackState::Paused);
     cx.run_until_parked();
-    assert!(view.read_with(cx, |view, _| view.ticker.is_none()));
+    assert!(!ticks(&view, cx));
 }
 
 #[gpui::test]
@@ -355,42 +368,55 @@ fn narrow_transport_keeps_seek_and_volume_usable(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn timeline_ticks_only_while_the_bar_alone_is_visible(cx: &mut TestAppContext) {
-    struct Masked {
-        controls: Entity<PlayerView>,
-        top: f32,
+struct Masked {
+    controls: Entity<PlayerView>,
+    top: f32,
+    mounted: bool,
+}
+impl Render for Masked {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().relative().overflow_hidden().child(
+            div()
+                .absolute()
+                .top(px(self.top))
+                .w(px(800.))
+                .h(px(530.))
+                .children(self.mounted.then(|| self.controls.clone())),
+        )
     }
-    impl Render for Masked {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().relative().overflow_hidden().child(
-                div()
-                    .absolute()
-                    .top(px(self.top))
-                    .w(px(800.))
-                    .h(px(530.))
-                    .child(self.controls.clone()),
-            )
-        }
-    }
+}
 
+fn masked_player(
+    source: Source,
+    cx: &mut TestAppContext,
+) -> (Entity<Masked>, Entity<PlayerView>, &mut VisualTestContext) {
     let log = Rc::new(Record::default());
-    let player = cx.new(|cx| {
-        VideoPlayer::with_backend(Source::file("demo.mp4"), Rc::new(Mock(log.clone())), cx)
-    });
+    let audio = source.is_audio_only();
+    let player = cx.new(|cx| VideoPlayer::with_backend(source, Rc::new(Mock(log.clone())), cx));
     let controls = cx.new(|cx| PlayerView::new(player, cx));
     let (parent, cx) = cx.add_window_view(|_, _| Masked {
         controls: controls.clone(),
         top: 0.,
+        mounted: true,
     });
     cx.simulate_resize(size(px(800.), px(530.)));
-    log.sink
-        .borrow()
-        .as_ref()
-        .unwrap()
-        .state(PlaybackState::Playing);
+    let sink = log.sink.borrow().clone().unwrap();
+    if audio {
+        sink.info(MediaInfo {
+            duration: Some(Duration::from_secs(20)),
+            has_audio: Some(true),
+            ..Default::default()
+        });
+    }
+    sink.state(PlaybackState::Playing);
     cx.run_until_parked();
 
+    (parent, controls, cx)
+}
+
+#[gpui::test]
+fn timeline_ticks_only_while_the_bar_alone_is_visible(cx: &mut TestAppContext) {
+    let (parent, controls, cx) = masked_player(Source::file("demo.mp4"), cx);
     for (top, tick) in [
         (0., false),
         (-460., true),
@@ -403,11 +429,28 @@ fn timeline_ticks_only_while_the_bar_alone_is_visible(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
-        assert_eq!(
-            controls.read_with(cx, |v, _| v.ticker.is_some()),
-            tick,
-            "top {top}"
-        );
+        assert_eq!(ticks(&controls, cx), tick, "top {top}");
+    }
+}
+
+#[gpui::test]
+fn audio_clock_follows_the_mount_even_with_a_retained_handle(cx: &mut TestAppContext) {
+    let (parent, controls, cx) = masked_player(Source::file("demo.mp4").audio_only(), cx);
+    for (top, mounted, tick) in [
+        (0., true, true),
+        (550., true, false),
+        (498., true, true),
+        (0., false, false),
+        (0., true, true),
+        (-500., true, false),
+    ] {
+        parent.update(cx, |parent, cx| {
+            parent.top = top;
+            parent.mounted = mounted;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(ticks(&controls, cx), tick, "top {top}, mounted {mounted}");
     }
 }
 
@@ -429,12 +472,12 @@ fn attachment_release_ends_retained_video_and_audio_handles(cx: &mut TestAppCont
     let audio = slot.view_for(&2).unwrap();
     audio.read_with(cx, |v, cx| {
         assert_eq!(v.player.read(cx).volume(), 0.25);
-        assert!(v.ticker.is_some());
+        assert_eq!(v.player.read(cx).state(), &PlaybackState::Playing);
     });
+    assert!(!ticks(&audio, cx), "unmounted handle should stay idle");
     cx.update(|cx| slot.close(cx));
     cx.run_until_parked();
     audio.read_with(cx, |v, cx| {
         assert_eq!(v.player.read(cx).state(), &PlaybackState::Closed);
-        assert!(v.ticker.is_none());
     });
 }

@@ -139,6 +139,13 @@ Work in this order. Close an item with linked measurements or tests.
    36.12% to 37.04%. Adding the E24 shader gave 164.12 MiB and 36.33%.
    Keep both changes optional. Check larger font repertoires, high DPI,
    extra draw batches and GPU memory. Avoid per-frame UI animations.
+   [E26](../experiments/e26-clock/) scopes the timeline timer to a
+   visible transport. Across eight audio pairs, clipping the controls
+   eliminated 39–40 redraws per ten seconds while playback continued.
+   Median clipped CPU went from 4.06% to 1.41% and from 5.62% to 1.77%
+   in two series. Every ten-second visible interval kept 40 updates.
+   No reliable visible CPU or memory saving. Keep measuring continuous
+   visible video separately.
 7. [ ] **Matty last.** Exercise the shipped attachment API in a scrolling
    message list, check cancellation and credential boundaries on redirects,
    and verify resources return to baseline as rows leave the window.
