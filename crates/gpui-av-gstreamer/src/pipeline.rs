@@ -482,7 +482,7 @@ impl Pipeline {
                 let data = Box::into_raw(Box::new(uri.clone()));
                 (gobject.g_signal_connect_data)(
                     playbin,
-                    c"source-setup".as_ptr(),
+                    c"element-setup".as_ptr(),
                     on_source_setup as *mut c_void,
                     data as *mut c_void,
                     Some(release_setup),
@@ -1344,16 +1344,31 @@ unsafe extern "C" fn on_source_setup(
     // SAFETY: `data` is the source setup this handler was connected with,
     // alive until `release_setup`; `source` is a valid element.
     unsafe {
-        let uri = &*data.cast::<CString>();
-        // souphttpsrc reads http_proxy as a fixed resolver, ignoring
-        // no_proxy. Use GIO's direct connection only for the exact
-        // URL our own server generated. Upstream libsoup lookups keep
-        // their usual proxy policy. Both properties are strings on
-        // GstSoupHTTPSrc. g_object_get returns an owned copy.
+        // HLS creates additional sources for its segments. They may
+        // receive a location either before or after element-setup.
         let name = (api.gobject.g_type_name_from_instance)(source);
         if ffi::string(name).as_deref() != Some("GstSoupHTTPSrc") {
             return;
         }
+        let owned = Box::new((*data.cast::<CString>()).clone());
+        (api.gobject.g_signal_connect_data)(
+            source,
+            c"notify::location".as_ptr(),
+            on_location as *mut c_void,
+            Box::into_raw(owned).cast(),
+            Some(release_setup),
+            0,
+        );
+        on_location(source, ptr::null_mut(), data);
+    }
+}
+
+unsafe extern "C" fn on_location(source: *mut c_void, _property: *mut c_void, data: *mut c_void) {
+    let Ok(api) = ffi::api() else { return };
+    // SAFETY: the signal keeps the CString alive. Both properties on
+    // GstSoupHTTPSrc are strings. g_object_get returns an owned copy.
+    unsafe {
+        let uri = &*data.cast::<CString>();
         let mut location: *mut c_char = ptr::null_mut();
         (api.gobject.g_object_get)(
             source,
@@ -1364,7 +1379,13 @@ unsafe extern "C" fn on_source_setup(
         if location.is_null() {
             return;
         }
-        let local = std::ffi::CStr::from_ptr(location) == uri.as_c_str();
+        // souphttpsrc ignores no_proxy for a fixed http_proxy. Bypass it
+        // only for our loopback port and this proxy's unguessable path.
+        // The upstream fetcher's proxy configuration stays unchanged.
+        let local = proxy_location(
+            uri.as_bytes(),
+            std::ffi::CStr::from_ptr(location).to_bytes(),
+        );
         (api.glib.g_free)(location.cast());
         if local {
             (api.gobject.g_object_set)(
@@ -1375,6 +1396,20 @@ unsafe extern "C" fn on_source_setup(
             );
         }
     }
+}
+
+fn proxy_location(entry: &[u8], location: &[u8]) -> bool {
+    // HlsProxy emits /<token>/<number>/<filename>.
+    let Some((idx, _)) = entry
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, b)| **b == b'/')
+        .nth(1)
+    else {
+        return false;
+    };
+    location.starts_with(&entry[..=idx])
 }
 
 unsafe extern "C" fn release_setup(data: *mut c_void, _closure: *mut c_void) {
@@ -1607,6 +1642,29 @@ fn strip_markup(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn direct_connection_is_scoped_to_one_playlist_proxy() {
+        use super::proxy_location;
+        let entry = b"http://127.0.0.1:8010/token/0/list.m3u8";
+        assert!(proxy_location(entry, entry));
+        assert!(proxy_location(
+            entry,
+            b"http://127.0.0.1:8010/token/1/file.ts"
+        ));
+        assert!(!proxy_location(
+            entry,
+            b"http://127.0.0.1:8010/token2/1/file.ts"
+        ));
+        assert!(!proxy_location(
+            entry,
+            b"http://127.0.0.1:8011/token/1/file.ts"
+        ));
+        assert!(!proxy_location(
+            entry,
+            b"https://example.test/token/1/file.ts"
+        ));
+    }
+
     #[test]
     fn a_missing_picture_or_sound_decoder_is_essential() {
         let av1 = r#"missing-plugin, type=(string)decoder, detail=(GstCaps)"video/x-av1\,\ interlace-mode\=\(string\)progressive", name=(string)"AV1\ decoder";"#;

@@ -10,6 +10,8 @@ on:
       - "crates/**"
       - "scripts/check-packages.sh"
       - "scripts/desktop-smoke.rs"
+      - "scripts/check-network.py"
+      - "scripts/serve.py"
 
 permissions:
   contents: read
@@ -33,7 +35,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+          sudo apt-get install -y ffmpeg gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav libsoup-3.0-0
       - if: runner.os == 'macOS'
         run: brew install ffmpeg
       - if: runner.os == 'Windows'
@@ -65,3 +67,10 @@ jobs:
         timeout-minutes: 3
         shell: bash
         run: target/debug/desktop-smoke audio voice.wav
+      - name: Authenticated ranges, redirects and HLS with a fixed proxy
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        env:
+          http_proxy: http://127.0.0.1:1
+          no_proxy: 127.0.0.1,localhost
+        run: python3 scripts/check-network.py

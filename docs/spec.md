@@ -66,6 +66,12 @@ past its duration before looping. Check whether ticking unmounted video
 on engine clock events releases the last frame without creating images.
 Keep the comparison workflow manual while these checks run on PRs.
 
+For gate 4, use the [authenticated transport check](desktop-release.md#network-sources)
+with the package-built consumer. Verify rejection before opening malformed
+headers, credential routing across redirects, signed URL redaction and
+permission errors. GStreamer needs libsoup 3 for authenticated HTTP(S).
+Track proxy-configured HLS separately from direct network access.
+
 ### Scope on hold
 
 The [research archive](research.md) preserves E1–E66 results, methods,

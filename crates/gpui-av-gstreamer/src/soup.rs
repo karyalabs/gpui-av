@@ -552,7 +552,7 @@ mod tests {
         assert!(origin("file:///a").is_none());
     }
 
-    /// Exercise the backend's actual playbin and source-setup callback.
+    /// Exercise the backend's actual playbin and element-setup callback.
     /// Run with http_proxy=http://127.0.0.1:1 and no_proxy=127.0.0.1,localhost
     /// to catch a loopback request going through a fixed HTTP proxy.
     #[gpui::test]
