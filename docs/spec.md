@@ -44,6 +44,10 @@ Work in this order. Close an item with linked measurements or tests.
    [E40](../experiments/e40-native/) probes audio and visible video
    independently on each host. Require paired runs with matched audio
    and display routes before ranking players.
+   On hosted macOS, audio used 43.19–43.42 MiB RSS with AVFoundation
+   and 123.58–132.30 MiB with mpv null audio. Video overran the
+   sampling window. Windows failed audio sink creation and a paused
+   video seek. Fix and retest before comparing native video.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and
@@ -177,6 +181,15 @@ Work in this order. Close an item with linked measurements or tests.
    vs 170.08 MiB. Mean resume CPU rose from 71.13 to 72.74 ms.
    Keep the performance target open. Check one extra reported loss
    on a resume with four submissions across four packet intervals.
+   [E41](../experiments/e41-combined/) exposes both short-queue and
+   planar through the optional `gstreamer-low-memory` feature of the
+   platform and player crates. Backend CPU moved from 4.07% to 3.56%
+   and RSS from 66.23 to 62.15 MiB. One unmounted loss vs zero. With
+   visible controls on stock GPUI, CPU moved from 33.80% to 29.59%,
+   RSS from 170.04 to 165.82 MiB and submissions from 1,903 to 1,920
+   of 1,920. RSS fell in all eight pairs, CPU in four. Three runs
+   still exceeded 30%. Median seek p95 rose from 54.58 to 62.71 ms.
+   Keep defaults and the sustained CPU target open.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.
