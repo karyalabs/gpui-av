@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 
 from serve import Handler
 
@@ -23,6 +24,8 @@ def main():
             "clip.m3u8",
         ], check=True, cwd=folder)
         requests = []
+        work = Path(folder)
+        expired = threading.Event()
 
         class RecordingHandler(Handler):
             def handle(self):
@@ -30,12 +33,26 @@ def main():
                 # fixture is waiting for its next request.
                 try:
                     super().handle()
-                except ConnectionResetError:
+                except (ConnectionResetError, BrokenPipeError):
                     pass
 
             def do_GET(self):
                 requests.append((self.path, self.headers.get("Range"),
                                  self.headers.get("Authorization") is not None))
+                if self.path == "/private/stall.mp4":
+                    if self.headers.get("Authorization") != "Bearer lab":
+                        return self.answer(401)
+                    (work / "requested").touch()
+                    deadline = time.monotonic() + 20
+                    while not (work / "release").exists():
+                        if time.monotonic() >= deadline:
+                            expired.set()
+                            break
+                        time.sleep(0.02)
+                    try:
+                        return self.answer(401)
+                    finally:
+                        (work / "answered").touch()
                 super().do_GET()
 
         handler = partial(RecordingHandler, folder=folder, app=None, token="lab", log=False)
@@ -43,6 +60,10 @@ def main():
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
+                subprocess.run([binary, "cancel", str(server.server_port),
+                                "private/stall.mp4", folder], check=True, timeout=45)
+                if expired.is_set():
+                    raise RuntimeError("replacement waited for stalled request")
                 for mode, route in [
                     ("denied", "private/clip.mp4"),
                     ("http", "moved/clip.mp4"),
@@ -53,6 +74,7 @@ def main():
                     subprocess.run([binary, mode, str(server.server_port), route],
                                    check=True, timeout=100)
             finally:
+                (work / "release").touch()
                 server.shutdown()
                 thread.join()
 

@@ -178,11 +178,52 @@ async fn lifecycle(cx: &mut AsyncApp, video: std::path::PathBuf, audio: std::pat
     println!("released all {} players", released.len());
 }
 
+// The loopback server holds response headers until after close. Verify
+// the replacement starts in that same app and the old player stays closed.
+async fn cancel_loading(cx: &mut AsyncApp, player: &Entity<VideoPlayer>, dir: std::path::PathBuf) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !dir.join("requested").exists() {
+        assert!(Instant::now() < deadline, "no network request");
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    let start = Instant::now();
+    player.update(cx, |p, cx| {
+        assert!(!matches!(p.state(), PlaybackState::Failed(_)));
+        p.close(cx);
+        assert_eq!(p.state(), &PlaybackState::Closed);
+    });
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "close waited for response headers"
+    );
+    let next = cx.update(|cx| media_player(Source::file(dir.join("clip.mp4")), cx));
+    next.update(cx, |p, cx| {
+        p.set_muted(true, cx);
+        p.play();
+    });
+    wait_for(cx, &next, "play while earlier request stalls", |p| {
+        p.state() == &PlaybackState::Playing && p.position() > Duration::from_millis(150)
+    })
+    .await;
+    std::fs::write(dir.join("release"), []).unwrap();
+    let resumed = next.read_with(cx, |p, _| p.position());
+    wait_for(cx, &next, "play after late response", |p| {
+        p.position() > resumed + Duration::from_secs(1)
+    })
+    .await;
+    assert!(dir.join("answered").exists());
+    player.read_with(cx, |p, _| assert_eq!(p.state(), &PlaybackState::Closed));
+    next.update(cx, |p, cx| p.close(cx));
+    println!("closed stalled player and played replacement through late response");
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let mode = args
         .next()
-        .expect("video, audio, tracks, lifecycle, http or denied");
+        .expect("video, audio, tracks, lifecycle, http, cancel or denied");
     let audio = mode == "audio";
     let denied = mode == "denied";
     let passed = Rc::new(Cell::new(false));
@@ -199,7 +240,7 @@ fn main() -> ExitCode {
             .detach();
             return;
         }
-        let source = if mode == "http" || denied {
+        let source = if mode == "http" || mode == "cancel" || denied {
             let port: u16 = args.next().unwrap().into_string().unwrap().parse().unwrap();
             let path = args.next().unwrap().into_string().unwrap();
             Source::url(format!("http://127.0.0.1:{port}/{path}")).header(
@@ -234,6 +275,19 @@ fn main() -> ExitCode {
             p.play();
         });
         cx.spawn(async move |cx| {
+            if mode == "cancel" {
+                cancel_loading(cx, &player, args.next().unwrap().into()).await;
+                let weak = player.downgrade();
+                drop(events);
+                drop(player);
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                assert!(weak.upgrade().is_none());
+                done.set(true);
+                cx.update(|cx| cx.quit());
+                return;
+            }
             if mode == "tracks" {
                 tracks(cx, &player).await;
                 done.set(true);

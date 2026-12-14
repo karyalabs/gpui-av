@@ -83,10 +83,19 @@ It verified Media Foundation video and GStreamer WAV fallback. Native
 Windows audio output still needs a device check.
 Keep the comparison workflow manual while these checks run on PRs.
 
+The [packaged desktop run](https://github.com/karyalabs/gpui-av/actions/runs/49296759439)
+passed on all three platforms, including alternate audio, embedded
+caption delivery, dismissal and 30 released players per host.
+[Windows native tests](https://github.com/karyalabs/gpui-av/actions/runs/49291363990/job/151659366213)
+passed authenticated MP4 and HLS (TS and fragmented MP4) playback and
+seeks, invalid tokens and cross-origin credential checks.
+
 For gate 4, use the [authenticated transport check](desktop-release.md#network-sources)
 with the package-built consumer. Verify rejection before opening malformed
 headers, credential routing across redirects, signed URL redaction and
-permission errors. GStreamer needs libsoup 3 for authenticated HTTP(S).
+permission errors. Close the player while the server holds the first
+response, start a replacement and verify a late error cannot interrupt it.
+GStreamer needs libsoup 3 for authenticated HTTP(S).
 The Linux fixed-proxy test passed 26 requests including HLS segments,
 an invalid credential and same-origin and cross-origin redirects.
 [AVFoundation HTTP tests](https://github.com/karyalabs/gpui-av/actions/runs/49289630876/job/151653358794)

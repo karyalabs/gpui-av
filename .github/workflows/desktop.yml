@@ -76,6 +76,16 @@ jobs:
           http_proxy: http://127.0.0.1:1
           no_proxy: 127.0.0.1,localhost
         run: python3 scripts/check-network.py
+      - name: Authenticated ranges, redirects, HLS and closure during a stalled request
+        if: runner.os != 'Linux'
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python scripts/check-network.py
+          else
+            python3 scripts/check-network.py
+          fi
       - name: Alternate audio and embedded caption
         timeout-minutes: 3
         shell: bash

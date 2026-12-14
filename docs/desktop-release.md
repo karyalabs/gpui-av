@@ -108,7 +108,14 @@ or raw diagnostics from other tools and system decoders.
 After building the packages and fetching the sample, run
 `python3 scripts/check-network.py`. It starts a loopback-only test server,
 checks an invalid token, exercises same-origin and cross-origin redirects,
-and plays a short HLS VOD remux. It checks server requests for ranges
+and plays a short HLS VOD remux. A separate case holds response headers while the host closes
+the player and starts another file. The server then attempts a late
+401 response. The replacement must keep playing, the old player must
+stay closed and its weak handle must expire. This checks application
+cancellation. A native request can finish in the background. The
+GStreamer tests also check cancellation of a stalled body and headers.
+
+The script checks server requests for ranges
 and credential routing. The harness uses only dummy credentials. It
 does not establish adaptive switching, live streaming or arbitrary
 network proxy support.
