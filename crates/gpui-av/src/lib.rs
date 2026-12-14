@@ -44,7 +44,7 @@ mod source;
 mod subtitles;
 
 pub use backend::{
-    Backend, BackendEvent, EventSink, Placement, Session, Stats, default_backend,
+    Backend, BackendEvent, EventSink, FrameDrops, Placement, Session, Stats, default_backend,
     set_default_backend,
 };
 pub use element::{Video, video};

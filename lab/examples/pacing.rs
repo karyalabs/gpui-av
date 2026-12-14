@@ -318,6 +318,13 @@ fn main() {
             let cpu = metrics::cpu_time().expect("process CPU time");
             let wall = Instant::now();
             let timer = cx.background_executor().timer(Duration::from_secs(10));
+            // E55 blocks only foreground dispatch. Decoder and audio run
+            // normally, unlike suspending the entire process.
+            let stall = with_sound && std::env::var_os("GPUI_AV_STALL_FOREGROUND").is_some();
+            if stall {
+                cx.background_executor().timer(Duration::from_secs(4)).await;
+                std::thread::sleep(Duration::from_millis(250));
+            }
             let observed = if probe || timing {
                 Some(cx.background_executor().spawn(async move {
                     timer.await;
@@ -363,6 +370,21 @@ fn main() {
                 "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),
             });
+            if stall {
+                row["foreground_stall_ms"] = json!(250);
+            }
+            if let (Some(a), Some(b)) = (start.frame_drops, end.frame_drops) {
+                assert_eq!(start.frames_dropped, a.total());
+                assert_eq!(end.frames_dropped, b.total());
+                row["frame_drops"] = json!({
+                    "decoder": b.decoder - a.decoder,
+                    "orientation": b.orientation - a.orientation,
+                    "conversion": b.conversion - a.conversion,
+                    "sink": b.sink - a.sink,
+                    "copy": b.copy - a.copy,
+                    "replaced": b.replaced - a.replaced,
+                });
+            }
             if let Some((wake, dispatch)) = timer_sample {
                 row["timer"] = json!({
                     "background_ns": wake.as_nanos(),
