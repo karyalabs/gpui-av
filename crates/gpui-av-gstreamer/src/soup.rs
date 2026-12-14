@@ -11,6 +11,7 @@
 use std::ffi::{CString, c_void};
 use std::io::{self, Read};
 use std::ptr;
+use std::sync::Arc;
 
 use gpui_av_remux::{Fetch, HttpResponse, HttpStream, resolve_url};
 
@@ -53,10 +54,32 @@ fn origin(url: &str) -> Option<(String, String, u16)> {
     Some((scheme, host.to_ascii_lowercase(), port))
 }
 
+/// One permanently cancellable group per proxy. A body can outlive its
+/// fetcher, so both hold the same owned GObject through an Arc.
+struct Cancellation {
+    api: &'static SoupApi,
+    raw: *mut c_void,
+}
+
+// SAFETY: GIO documents GCancellable as thread-safe. We never reset it,
+// and the final reference is released only after all callers are done.
+unsafe impl Send for Cancellation {}
+// SAFETY: concurrent sends, reads and cancellation share this token as
+// supported by GCancellable. No caller mutates the Rust fields.
+unsafe impl Sync for Cancellation {}
+
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        // SAFETY: the single owned reference returned by g_cancellable_new.
+        unsafe { (self.api.gobject.g_object_unref)(self.raw) };
+    }
+}
+
 /// Fetches with the source's headers, on its origin only.
 pub(crate) struct SoupFetch {
     api: &'static SoupApi,
     origin: (String, String, u16),
+    cancellation: Arc<Cancellation>,
     headers: Vec<(CString, CString)>,
 }
 
@@ -83,6 +106,11 @@ impl SoupFetch {
         Some(Self {
             api,
             origin: origin(url)?,
+            cancellation: Arc::new(Cancellation {
+                api,
+                // SAFETY: no arguments, returns an owned GCancellable.
+                raw: unsafe { (api.gio.g_cancellable_new)() },
+            }),
             headers,
         })
     }
@@ -101,6 +129,7 @@ impl SoupFetch {
             }
             let mut body = Body {
                 api: self.api,
+                cancellation: self.cancellation.clone(),
                 session: (soup.soup_session_new)(),
                 message,
                 stream: ptr::null_mut(),
@@ -127,7 +156,7 @@ impl SoupFetch {
             }
             let mut error = ptr::null_mut();
             body.stream =
-                (soup.soup_session_send)(body.session, message, ptr::null_mut(), &mut error);
+                (soup.soup_session_send)(body.session, message, self.cancellation.raw, &mut error);
             if body.stream.is_null() {
                 let message = ffi::take_error(&self.api.glib, error)
                     .map(|(_, _, message)| message)
@@ -140,6 +169,11 @@ impl SoupFetch {
 }
 
 impl Fetch for SoupFetch {
+    fn cancel(&self) {
+        // SAFETY: the Arc keeps the token alive throughout this call.
+        unsafe { (self.api.gio.g_cancellable_cancel)(self.cancellation.raw) };
+    }
+
     fn get(&self, url: &str, range: Option<(u64, Option<u64>)>) -> io::Result<HttpResponse> {
         let mut stream = self.open(url, range)?;
         let mut body = Vec::new();
@@ -182,6 +216,7 @@ impl Fetch for SoupFetch {
 
 /// A response being read: its session, message and body stream.
 struct Body {
+    cancellation: Arc<Cancellation>,
     api: &'static SoupApi,
     session: *mut c_void,
     message: *mut c_void,
@@ -224,7 +259,7 @@ impl Read for Body {
                 self.stream,
                 buffer.as_mut_ptr().cast(),
                 buffer.len(),
-                ptr::null_mut(),
+                self.cancellation.raw,
                 &mut error,
             )
         };
@@ -405,6 +440,75 @@ mod tests {
                 .all(|(path, token)| path.starts_with("/hop/") == token.is_some()),
             "{log:?}"
         );
+    }
+
+    fn stalled_request(send_body: bool) {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/video", listener.local_addr().unwrap());
+        let Some(fetch) = fetch(&url) else { return };
+        let proxy = HlsProxy::start(&url, fetch).unwrap();
+        let (ready, waiting) = mpsc::channel();
+        let (release, hold) = mpsc::channel();
+        let limit = Duration::from_secs(3);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(limit)).unwrap();
+            let mut request = BufReader::new(&stream);
+            let mut header = String::new();
+            while request.read_line(&mut header).unwrap() > 0 {
+                if header.ends_with("\r\n\r\n") {
+                    break;
+                }
+            }
+            assert!(header.contains(TOKEN));
+            if send_body {
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 65536\r\n\r\n")
+                    .unwrap();
+                stream.write_all(&[1; 16384]).unwrap();
+            }
+            ready.send(()).unwrap();
+            // Keep the socket open until after the client observes EOF.
+            let _ = hold.recv_timeout(limit * 3);
+        });
+        let (host, path) = proxy
+            .url()
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let mut client = std::net::TcpStream::connect(host).unwrap();
+        client.set_read_timeout(Some(limit)).unwrap();
+        write!(client, "GET /{path} HTTP/1.0\r\n\r\n").unwrap();
+        waiting.recv_timeout(limit).unwrap();
+        if send_body {
+            // Wait until the proxy is forwarding the body.
+            let mut prefix = [0; 1024];
+            client.read_exact(&mut prefix).unwrap();
+            assert!(prefix.starts_with(b"HTTP/1.1 200"));
+        }
+        let start = Instant::now();
+        drop(proxy);
+        let result = client.read_to_end(&mut Vec::new());
+        let elapsed = start.elapsed();
+        release.send(()).unwrap();
+        server.join().unwrap();
+        eprintln!("proxy shutdown with body={send_body} took {elapsed:?}");
+        result.expect("stalled upstream should stop when proxy drops");
+        assert!(elapsed < limit);
+    }
+
+    #[test]
+    fn dropping_proxy_cancels_stalled_headers() {
+        stalled_request(false);
+    }
+
+    #[test]
+    fn dropping_proxy_cancels_stalled_body() {
+        stalled_request(true);
     }
 
     #[test]

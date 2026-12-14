@@ -870,6 +870,27 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   loopback server, we set its proxy to `direct://`. Otherwise a fixed
   `http_proxy` can intercept the local request even with `no_proxy` set.
   Upstream requests keep the system proxy policy.
+  Dropping the proxy signals shutdown through `Fetch::cancel`. The
+  GStreamer fetcher shares a single GIO cancellation token between the
+  proxy, HTTP sends (including redirects) and body reads. It stays
+  cancelled so a racing new request cannot restart the transfer.
+  No request thread join on the UI thread. This does not interrupt
+  blocked downstream writes. Other fetchers retain the default no-op.
+
+  Linux regression check on Debian 13 with GLib 2.84.4 and libsoup
+  3.6.5, using a loopback server that holds the socket open before
+  headers or after a partial body. Both old clients timed out after
+  three seconds. With cancellation, time from dropping the proxy to
+  client EOF across twenty runs per case had medians of 0.44 ms in
+  both cases and maxima of 2.12 ms and 1.33 ms respectively.
+  This measures proxy shutdown only. Run
+  `cargo test --workspace dropping_proxy_cancels -- --nocapture`
+  with libsoup 3 installed. Credit the GNOME GLib and libsoup developers
+  for [GCancellable](https://gitlab.gnome.org/GNOME/glib/-/blob/2.84.4/gio/gcancellable.c)
+  and [SoupSession](https://gitlab.gnome.org/GNOME/libsoup/-/blob/3.6.5/libsoup/soup-session.c).
+  The system libraries are loaded dynamically. Debian copyright notices
+  list LGPL-2.1+ for GLib and LGPL-2+ with per-file exceptions for
+  libsoup. No upstream source is bundled.
   Only without libsoup 3 do headers still go into
   `extra-headers` from playbin's `source-setup`; a source element without
   that property fails the media as `Unsupported`.
