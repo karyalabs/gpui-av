@@ -133,6 +133,13 @@ player.update(cx, |player, _| player.play());
 video(&player).object_fit(ObjectFit::Contain).size_full()
 ```
 
+If playback is occasional, call `gpui_av_platform::init_on_demand(cx)`
+in place of `init(cx)`. It keeps the same backend order and waits to
+load GStreamer until a player tries it. This avoids a plugin scan for
+unused players and files handled by the system backend. The first
+GStreamer open can take longer, especially with a cold registry.
+See [E62](experiments/e62-loading/) for measurements.
+
 A whole app that plays a file or a URL is
 [`crates/gpui-av-platform/examples/play.rs`](crates/gpui-av-platform/examples/play.rs)
 (about 80 lines):

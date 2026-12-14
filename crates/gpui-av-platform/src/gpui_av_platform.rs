@@ -37,21 +37,25 @@ use gpui_av::{Backend, Fallback};
 
 /// This platform's backends, the first choice first. Empty when every
 /// backend that runs here is turned off.
-// Each push is behind its own `cfg`, so `vec![..]` cannot list them.
-#[allow(clippy::vec_init_then_push)]
 pub fn backends() -> Vec<Rc<dyn Backend>> {
-    let mut backends: Vec<Rc<dyn Backend>> = Vec::new();
-    #[cfg(all(feature = "avfoundation", target_os = "macos"))]
-    backends.push(Rc::new(gpui_av_avfoundation::AvFoundationBackend::new()));
-    #[cfg(all(feature = "mediafoundation", windows))]
-    backends.push(Rc::new(
-        gpui_av_mediafoundation::MediaFoundationBackend::new(),
-    ));
-    #[cfg(all(feature = "gstreamer", not(target_family = "wasm")))]
-    backends.push(Rc::new(gpui_av_gstreamer::GStreamerBackend::new()));
-    #[cfg(all(feature = "web", target_family = "wasm"))]
-    backends.push(Rc::new(gpui_av_web::WebBackend::new()));
-    backends
+    configured_backends(true)
+}
+
+fn configured_backends(_preload: bool) -> Vec<Rc<dyn Backend>> {
+    vec![
+        #[cfg(all(feature = "avfoundation", target_os = "macos"))]
+        Rc::new(gpui_av_avfoundation::AvFoundationBackend::new()),
+        #[cfg(all(feature = "mediafoundation", windows))]
+        Rc::new(gpui_av_mediafoundation::MediaFoundationBackend::new()),
+        #[cfg(all(feature = "gstreamer", not(target_family = "wasm")))]
+        Rc::new(if _preload {
+            gpui_av_gstreamer::GStreamerBackend::new()
+        } else {
+            gpui_av_gstreamer::GStreamerBackend
+        }),
+        #[cfg(all(feature = "web", target_family = "wasm"))]
+        Rc::new(gpui_av_web::WebBackend::new()),
+    ]
 }
 
 /// [`backends`], tried in order.
@@ -64,6 +68,14 @@ pub fn init(cx: &mut App) {
     gpui_av::set_default_backend(Rc::new(backend()), cx);
 }
 
+/// Install the same playback chain as [`init`], delaying GStreamer loading
+/// until a player actually tries it. Useful for hosts where playback is
+/// rare or the system backend handles most media. The first GStreamer
+/// open may take longer while the plugin registry initializes.
+pub fn init_on_demand(cx: &mut App) {
+    gpui_av::set_default_backend(Rc::new(Fallback::new(configured_backends(false))), cx);
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -72,6 +84,11 @@ mod tests {
             .iter()
             .map(|backend| backend.name())
             .collect();
+        let deferred: Vec<_> = super::configured_backends(false)
+            .iter()
+            .map(|backend| backend.name())
+            .collect();
+        assert_eq!(deferred, names);
         #[cfg(target_os = "macos")]
         assert_eq!(names, ["avfoundation", "gstreamer"]);
         #[cfg(windows)]

@@ -5,6 +5,8 @@ on:
     paths:
       - ".github/workflows/native-probe.yml"
       - "experiments/e40-native/*.py"
+      - "experiments/e62-loading/measure.py"
+      - "lab/examples/support/loading.rs"
       - "lab/examples/backend.rs"
       - "lab/examples/pacing.rs"
       - "crates/gpui-av-mediafoundation/src/engine.rs"
@@ -96,6 +98,13 @@ jobs:
             echo "::warning::Incomplete Windows audio check. Inspect audio.jsonl."
           }
           cat audio.jsonl
+      - name: Compare Media Foundation with and without speculative GStreamer loading
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          python experiments/e62-loading/measure.py target/release/examples lifecycle | tee loading.jsonl
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -104,4 +113,5 @@ jobs:
             probe.jsonl
             audio.jsonl
             timing.jsonl
+            loading.jsonl
           if-no-files-found: ignore

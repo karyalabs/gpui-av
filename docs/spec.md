@@ -376,6 +376,11 @@ Work in this order. Close an item with linked measurements or tests.
    authenticated streaming, cancellation, bad input and offline recovery
    through each available backend. Include real audio output, first paint,
    p95 seek-to-picture and sync after seek. Publish failures by platform.
+   [E62](../experiments/e62-loading/) adds optional `init_on_demand`.
+   With fresh registries and no playback, Linux process CPU time in two
+   seconds fell from 48.57 to 2.92 ms and RSS growth from 6.47 to 0.07 MiB.
+   First picture rose from 906 to 981 ms and audio Playing from 691 to
+   828 ms. Keep preloading by default and measure native-only hosts.
    [E60](../experiments/e60-fallback/) separates the requested backend,
    initial child and final child after asynchronous fallback. Record the
    timeout phase before attributing a Windows VP9 failure to a decoder.
