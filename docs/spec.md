@@ -327,6 +327,12 @@ Work in this order. Close an item with linked measurements or tests.
    controls. Both visible builds submitted 957/960. Full CPU rose
    from 38.49% to 39.91%, seek p95 from 58 to 73 ms and peak clock
    difference from 30 to 81 ms. Check lower-core devices and sync.
+   [E54](../experiments/e54-stock/) checked the original MP4 with
+   default settings. Across 20 pairs, CPU was 36.18% → 34.78%
+   (+0.39 points paired) and RSS 166.47 → 166.80 MiB. Submissions
+   fell from 4773/4800 to 4744/4800. Three runs contributed 40 of
+   56 drops. Test controlled load and frame deadlines before claiming
+   parity. All 800 seeks were exact. The CPU target remains open.
    One default E27 rerun produced 148 audio metadata diagnostics
    during audio-only playback. Keep track switching under test.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
