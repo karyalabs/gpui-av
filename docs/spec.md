@@ -33,6 +33,13 @@ Work in this order. Close an item with linked measurements or tests.
    Active video measured 33.85% CPU and 185.96 MiB RSS with one drop
    in four runs of the captioned remux. Keep the original MP4 target
    separate. Seek, error and timed cue probes passed.
+   [E66](../experiments/e66-paused/) tested parking paused local
+   video until a bus event or command. Windowless paused CPU fell
+   from 0.187% to 0.043%, but full player drops rose from 11 to 34
+   and maximum drift increased in all eight pairs. Keep the timer.
+   An empty stock X11 window took 124–127 voluntary foreground switches
+   in two seconds without rendering its view. Separate window event
+   processing from player redraws when measuring idle CPU.
    The 100-cycle teardown probe checks handle release, RSS and descriptors.
    [E43](../experiments/e43-audio/) verifies unmuted sample delivery
    through a private PulseAudio monitor. Original gpui-av used 1.46%
