@@ -340,5 +340,89 @@ failure and subsequent opens replaced it with the expected tone.
 The standard attachment test failed AVFoundation's main-thread check.
 Both files passed the mock download and playback assertions with a
 temporary main-thread harness servicing the macOS run loop between polls.
-Retest the integrated harness and updated backend, a real failed download,
-channel changes during playback and sign-out.
+
+### macOS retest at bcecad5
+
+On 2026-12-14 the same Mac ran gpui-av
+`bcecad5ad7b5cb07a1a66e9c6e58acdd1213cd06` including [#144](https://github.com/karyalabs/gpui-av/pull/144).
+The eight packaged crates built with stock GPUI 0.3.16.
+No activation or renderer change was applied.
+
+**Startup.** [E67](../experiments/e67-macos-startup/README.md) includes
+the probes, isolated instrumentation patch, per-launch data and replay
+instructions. For 30 uncovered GPUI launches the median, p95 and maximum
+time to first surface were 318, 970 and 1079 ms. From source open they
+were 192.5, 220 and 230 ms. With the window covered for six seconds,
+all ten launches continued to decode and advance the player clock before
+their first paint. The first surface followed reveal by 24 ms median,
+33 ms maximum. Direct AVPlayerLayer was ready within 311 ms under cover.
+These controlled results explain why audio can advance before a covered
+GPUI window paints. The earlier six-second event lacked coverage data.
+A check of retained macOS permission logs for 22:57:44–22:58:04 local
+time found prompt policy checks and no Music match. This cannot rule
+out a prompt or establish its timing. No permissions were reset.
+
+**Stock player synchronization.** The same cue file had its video
+copied and its AAC re-encoded with `-af volume=0.22` for quiet playback.
+Using the thresholds above, both runs captured all seven pairs. Two
+other observation attempts (one UI and one continuous) returned no
+samples and were stopped and repeated. The cause of those probe stalls
+is unknown. The separate E67 startup matrix had no missing streams.
+
+| Run | Picture minus audio in ms, in playback order |
+| --- | --- |
+| Continuous | 48, 39, 38, 38, 38, 38, 38 |
+| Pause after cue 3 and resume | 55, 38, 47, 32, 42, 44, 42 |
+
+The captured offset stayed positive without a growing trend. The audio
+level and encoding changed, so the smaller numbers do not establish an
+improvement. The windowless packaged `listen` exited successfully after
+17.10 s for a 16 s PCM WAV. Physical lip sync remains unmeasured.
+
+The [stock 1080p60 benchmark](../experiments/e67-macos-startup/benchmark.json)
+presented 3,562 frames in 59.51 s with zero drops and 12.06 ms maximum
+frame-to-clock drift. First frame took 197.82 ms and seek took 91.63 ms.
+CPU was 44.29% and memory 111.5 MB. This was a separate muted run.
+
+**Transport and cleanup.** MP4, WAV, track and caption checks passed
+again. The authenticated loopback check passed with 22 requests.
+With `GPUI_AV_CYCLES=110 GPUI_AV_CHECK_HEAP=1`, all 330 GPUI entities
+expired and the two-second shutdown check found zero AVPlayers and zero
+AVPlayerItems. Heap samples around 5, 25 and 49 s showed 1, 0 and 0
+items with footprints of 40.9, 39.7 and 29.2 MB. RSS peaked at 82.75 MiB
+and ended at 81.74 MiB. CPU averaged 8.69% over 59 samples
+at roughly one-second intervals after startup. The run overlapped startup probes. Footprint and RSS differ,
+and these short samples do not establish long-term stability.
+
+**Matty.** [Preview PR #1996](https://github.com/karyalabs/matty/pull/1996)
+at `ccdc8c6570d0c8ce811a3f8dd91b3b7b1b7e9fde` pinned both media crates
+to the revision above with one Matty GPUI revision
+`ccda7dc2d4a704f72a9b703287551fca85d31207`. The main-thread device test
+passed. Running the ignored preview tests exposed one remaining
+AVFoundation open on a test worker. [129364e](https://github.com/karyalabs/matty/commit/129364e70cc8c75f906eef3e531c0184ce26a161)
+moves native retained-player replacement and dismissal coverage into
+`media_device -- --play`. The ordinary dialog tests use a fixture
+backend. On retest all 858 app unit tests passed, including eight
+preview/channel cases, with none ignored. The authenticated attachment
+test and native device run passed, including a seek to 3 s and resume.
+Two sync download tests covered successful saving and HTTP 404 cleanup.
+
+A disposable preview build of the same application code used in-memory
+settings, no account and local 640 Hz MP4 and 320 Hz WAV fixtures.
+The saved cards and composer previews opened after scrolling away and
+back. Seeking showed 12 s on the movie and 11 s on the WAV.
+In the repeat UI capture, moving the player volume slider to half
+reduced mean movie RMS from 0.01322 to 0.00657. Mute produced silence
+and unmute restored playback. Escape and Close also produced silence.
+After dismissal neither file was open and the heap contained no AVPlayer
+or AVPlayerItem.
+
+A second fixture called the real window handlers at 2.2 s intervals.
+An injected failed download left the 640 Hz tone playing. Opening audio
+replaced it with 320 Hz. Changing channels silenced playback, reopening
+video restored 640 Hz and sign-out left silence through the end of
+capture (over 13 s). The dialog was closed after both transitions.
+After sign-out neither media file was open and the heap contained no
+AVPlayer or AVPlayerItem. Failure injection and the HTTP 404 test were
+separate. The authenticated endpoint was a mock. No seeded Mattermost
+server, live session revocation, upload or real post was exercised.
