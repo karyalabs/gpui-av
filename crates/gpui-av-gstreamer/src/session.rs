@@ -1,6 +1,7 @@
 //! One piece of media playing through GStreamer's `playbin`.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::c_int;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -13,7 +14,34 @@ use gpui_av::{
 };
 
 use crate::ffi;
-use crate::pipeline::{Event, Pipeline};
+use crate::pipeline::{CUE_LIMIT, Event, Pipeline};
+
+/// A text sink can deliver the next cue before the current one expires.
+#[derive(Default)]
+struct Cues(VecDeque<(SharedString, Option<Duration>, Option<Duration>)>);
+
+impl Cues {
+    fn push(&mut self, (text, start, end): (String, Option<Duration>, Option<Duration>)) {
+        if self.0.len() == CUE_LIMIT as usize {
+            self.0.pop_front();
+        }
+        self.0.push_back((text.into(), start, end));
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn at(&self, position: Duration) -> Option<SharedString> {
+        let (text, _, end) = self
+            .0
+            .iter()
+            .rev()
+            .find(|(_, start, _)| start.is_none_or(|start| start <= position))?;
+        let ended = end.is_some_and(|end| position >= end);
+        (!ended && !text.is_empty()).then(|| text.clone())
+    }
+}
 
 /// How often the session reads the pipeline's bus. Frames do not wait for
 /// this: they reach the session from GStreamer's own thread.
@@ -56,8 +84,7 @@ struct Inner {
     pending_tracks: Vec<(TrackKind, Option<usize>)>,
     /// Whether a text track was chosen; text inside the media starts off.
     text_on: bool,
-    /// The latest cue from the text track: its text, start and end.
-    cue: Option<(String, Option<Duration>, Option<Duration>)>,
+    cues: Cues,
     /// The seek in flight.
     seeking: Option<Duration>,
     rotation: Option<Rotation>,
@@ -108,7 +135,7 @@ impl GstSession {
             pending_seek: None,
             pending_tracks: Vec::new(),
             text_on: false,
-            cue: None,
+            cues: Cues::default(),
             seeking: None,
             rotation: None,
             missing_plugin: None,
@@ -192,7 +219,7 @@ impl Inner {
             return;
         }
         while let Some(cue) = self.pipeline.take_cue() {
-            self.cue = Some(cue);
+            self.cues.push(cue);
         }
         while let Some(message) = self.pipeline.pop() {
             match self.pipeline.read(&message) {
@@ -341,11 +368,37 @@ impl Inner {
         self.report(PlaybackState::Failed(error));
     }
 
-    fn apply_track(&mut self, kind: TrackKind, index: Option<usize>) {
-        if kind == TrackKind::Text {
-            self.text_on = index.is_some();
+    fn apply_track(&mut self, kind: TrackKind, index: Option<usize>) -> bool {
+        let Some(index) = index else {
+            if kind == TrackKind::Text && self.text_on {
+                self.text_on = false;
+                return true;
+            }
+            return false;
+        };
+        if kind != TrackKind::Text {
+            return self.pipeline.select_track(kind, index);
         }
-        self.pipeline.select_track(kind, index);
+        let changed = self.pipeline.text_track() != Some(index);
+        let refresh = changed
+            && self.pipeline.local
+            && !self.ended
+            && self.pending_seek.is_none()
+            && self.seeking.is_none();
+        let position = refresh.then(|| self.pipeline.position()).flatten();
+        if !self.pipeline.select_track(kind, index) {
+            return false;
+        }
+        self.text_on = true;
+        if changed {
+            self.cues.clear();
+        }
+        // playbin can have buffered the old stream all the way to EOS.
+        // Flush local queues without generating a user seek completion.
+        if let Some(position) = position {
+            self.flush_at(position);
+        }
+        true
     }
 
     fn on_loaded(&mut self) {
@@ -411,11 +464,7 @@ impl Inner {
             Some(duration) => position.min(duration),
             None => position,
         };
-        self.pipeline
-            .shared
-            .video_ended
-            .store(false, Ordering::Release);
-        if self.pipeline.seek(position) {
+        if self.flush_at(position) {
             self.seeking = Some(position);
         } else {
             // Not seekable (a live stream): report the seek as done where
@@ -423,7 +472,19 @@ impl Inner {
             self.events
                 .seeked(self.pipeline.position().unwrap_or_default());
         }
+    }
+
+    fn flush_at(&mut self, position: Duration) -> bool {
+        self.pipeline
+            .shared
+            .video_ended
+            .store(false, Ordering::Release);
+        if !self.pipeline.seek(position) {
+            return false;
+        }
+        self.cues.clear();
         self.drift_from = Some(Instant::now() + SETTLE);
+        true
     }
 
     fn take_frame(&mut self) {
@@ -639,8 +700,9 @@ impl Session for GstSession {
             inner.pending_tracks.push((kind, index));
             return;
         }
-        inner.apply_track(kind, index);
-        inner.send_info();
+        if inner.apply_track(kind, index) {
+            inner.send_info();
+        }
     }
 
     fn text(&self) -> Option<SharedString> {
@@ -648,11 +710,7 @@ impl Session for GstSession {
         if !inner.text_on {
             return None;
         }
-        let position = self.position();
-        let (text, start, end) = inner.cue.as_ref()?;
-        let started = start.is_none_or(|start| start <= position);
-        let ended = end.is_some_and(|end| position >= end);
-        (started && !ended && !text.is_empty()).then(|| SharedString::from(text.clone()))
+        inner.cues.at(self.position())
     }
 
     fn position(&self) -> Duration {
@@ -798,6 +856,145 @@ mod tests {
     use gpui::{AppContext, TestAppContext};
     use gpui_av::{PlayerEvent, Source, VideoPlayer};
     use std::cell::Cell;
+
+    #[test]
+    fn early_cues_preserve_the_active_caption_and_history_is_bounded() {
+        let mut cues = Cues::default();
+        let ms = Duration::from_millis;
+        cues.push(("Orchard".into(), Some(ms(250)), Some(ms(2500))));
+        cues.push(("Tree".into(), Some(ms(3000)), Some(ms(3750))));
+        assert_eq!(cues.at(ms(249)), None);
+        assert_eq!(cues.at(ms(250)).as_deref(), Some("Orchard"));
+        assert_eq!(cues.at(ms(2500)), None);
+        assert_eq!(cues.at(ms(3000)).as_deref(), Some("Tree"));
+        assert_eq!(cues.at(ms(3750)), None);
+        for _ in 0..CUE_LIMIT {
+            cues.push((String::new(), Some(ms(4000)), None));
+        }
+        assert_eq!(cues.0.len(), CUE_LIMIT as usize);
+        assert_eq!(cues.at(ms(3000)), None);
+        assert_eq!(cues.at(ms(4000)), None);
+    }
+
+    fn await_player(
+        player: &gpui::Entity<VideoPlayer>,
+        cx: &TestAppContext,
+        check: impl Fn(&VideoPlayer) -> bool,
+    ) {
+        let start = Instant::now();
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.run_until_parked();
+            if player.read_with(cx, |p, _| {
+                assert!(
+                    !matches!(p.state(), PlaybackState::Failed(_))
+                        && start.elapsed() < Duration::from_secs(8),
+                    "{:?} at {:?}, {:?}, {:?}",
+                    p.state(),
+                    p.position(),
+                    p.info(),
+                    p.text()
+                );
+                check(p)
+            }) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[gpui::test]
+    #[ignore = "needs GPUI_AV_TRACK_CLIP from experiments/e27-tracks/fixture.sh"]
+    fn alternate_tracks_selected_before_preroll(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let source = Source::file(std::env::var_os("GPUI_AV_TRACK_CLIP").unwrap());
+        let player = cx.new(|cx| {
+            let mut p =
+                VideoPlayer::with_backend(source, Rc::new(crate::GStreamerBackend::new()), cx);
+            p.set_muted(true, cx);
+            p.select_text_track(Some(1));
+            p.play();
+            p
+        });
+        await_player(&player, cx, |p| {
+            if let Some(text) = p.text() {
+                assert_eq!(text.as_ref(), "Verger");
+                assert_eq!(p.info().text_track, Some(1));
+                return true;
+            }
+            false
+        });
+        player.update(cx, |p, cx| p.close(cx));
+    }
+
+    #[gpui::test]
+    #[ignore = "needs GPUI_AV_TRACK_CLIP from experiments/e27-tracks/fixture.sh"]
+    fn alternate_tracks_survive_a_loop(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let ms = Duration::from_millis;
+        for audio in [false, true] {
+            let source = Source::file(std::env::var_os("GPUI_AV_TRACK_CLIP").unwrap());
+            let player = cx.new(|cx| {
+                let source = if audio { source.audio_only() } else { source };
+                let mut p =
+                    VideoPlayer::with_backend(source, Rc::new(crate::GStreamerBackend::new()), cx);
+                p.set_muted(true, cx);
+                p.set_looping(true, cx);
+                p.select_audio_track(1);
+                p.select_text_track(Some(if audio { 0 } else { 99 }));
+                p.play();
+                p
+            });
+            await_player(&player, cx, |p| p.state() == &PlaybackState::Playing);
+            player.update(cx, |p, _| {
+                let tracks = |kind| p.info().tracks.iter().filter(|t| t.kind == kind).count();
+                assert_eq!(tracks(TrackKind::Audio), 2);
+                assert_eq!(tracks(TrackKind::Text), if audio { 0 } else { 2 });
+                assert_eq!(p.info().audio_track, Some(1));
+                assert_eq!(p.info().text_track, None);
+                if !audio {
+                    p.select_text_track(Some(0));
+                }
+            });
+            if !audio {
+                await_player(&player, cx, |p| p.text().as_deref() == Some("Orchard"));
+                player.update(cx, |p, _| {
+                    p.select_text_track(Some(usize::MAX));
+                    p.select_text_track(Some(0));
+                    assert_eq!(p.text().as_deref(), Some("Orchard"));
+                    p.select_text_track(Some(1));
+                    assert_eq!(p.text(), None, "previous language still visible");
+                });
+                await_player(&player, cx, |p| p.text().as_deref() == Some("Verger"));
+            }
+            player.update(cx, |p, _| p.select_audio_track(0));
+            await_player(&player, cx, |p| p.position() > ms(3500));
+            await_player(&player, cx, |p| p.position() < ms(1000));
+            player.update(cx, |p, cx| {
+                assert_eq!(p.state(), &PlaybackState::Playing);
+                assert_eq!(p.info().audio_track, Some(0));
+                assert_eq!(p.info().text_track, (!audio).then_some(1));
+                p.set_looping(false, cx);
+            });
+            if !audio {
+                await_player(&player, cx, |p| p.text().as_deref() == Some("Verger"));
+                player.update(cx, |p, _| {
+                    p.select_text_track(None);
+                    assert_eq!(p.text(), None);
+                });
+            }
+            await_player(&player, cx, |p| p.state() == &PlaybackState::Ended);
+            player.update(cx, |p, cx| {
+                assert_eq!(p.info().text_track, None);
+                let stats = p.stats();
+                eprintln!(
+                    "audio_only={audio} submitted={} unmounted={} dropped={}",
+                    stats.frames_presented, stats.frames_unmounted, stats.frames_dropped
+                );
+                p.close(cx);
+            });
+        }
+    }
 
     #[gpui::test]
     #[ignore = "needs GStreamer 1.14+ and a seekable GPUI_AV_CLIP"]

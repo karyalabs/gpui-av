@@ -121,6 +121,13 @@ Work in this order. Close an item with linked measurements or tests.
    to the target picture fell from 95.15 to 76.93 ms. All 160 measured
    seeks showed the requested timestamp. Track physical output and
    post-resume sync separately. Playback CPU and RSS did not improve.
+   [E27](../experiments/e27-tracks/) verified local GStreamer subtitle
+   selection before playback and mid-cue, alternate audio indices and
+   looping with and without video. Reject missing tracks, refresh buffered
+   local subtitles on a language change and keep up to eight timed cues
+   so early arrivals do not replace the current line. Flushing audio
+   changes triggered GStreamer diagnostics. Keep playbin's audio switch.
+   Check audible transitions, concurrent seeks and streaming separately.
 6. [ ] [Shared control design](../experiments/e12-transport/README.md)
    has an initial implementation. Keep the picture unobstructed, with
    a thin seek rail, buffered range, clear play target, aligned elapsed
