@@ -52,7 +52,9 @@ Work in this order. Close an item with linked measurements or tests.
    timing. On Windows the clock reached 4 s without a seek event
    or a new picture. Bounded frame requests after paused seeks gave
    20/20 completions and exact picture timestamps on Windows.
-   Audio-only still failed to create the media sink. Retest on hardware.
+   Audio-only failed to create the media sink. Distinguish unavailable
+   playback output from unsupported codecs. Check WASAPI and the
+   platform fallback separately, then retest with physical speakers.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and
@@ -522,14 +524,15 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   `PlaybackState`; the player mirrors it.
 - **Backends can be chained.** `gpui_av::Fallback` is a backend made of
   other backends, tried in order: one that refuses a source as
-  `Unsupported` (at once, or while loading, before the media is ready)
+  `Unsupported` or `OutputUnavailable` before the media is ready
   passes it to the next, which gets the commands given so far (play or
   pause, seek, volume, mute, looping) again. Any other failure is final,
   since a missing file or a refused token fails on every backend alike,
   and a backend that has the media ready keeps it. Media info is held
   back until then, so a player never shows a size from a backend that
   gave up. When every backend refuses, the error names each one and its
-  reason. `Session::backend_name` and `Session::presenter` let a session
+  reason. An unavailable output takes precedence over an unsupported
+  format when all attempts refuse. `Session::backend_name` and `Session::presenter` let a session
   say which backend actually plays, and `VideoPlayer::backend_name`
   reports that. This is how an app plays media its platform's own
   decoder will not open (MKV on macOS through GStreamer, for example)

@@ -14,7 +14,8 @@ use crate::{Error, ErrorKind, PlaybackState, Source, Subtitles, TrackKind};
 /// Plays each source with the first of several backends that can.
 ///
 /// A backend is passed over when it refuses the source with
-/// [`ErrorKind::Unsupported`], either at once from [`Backend::open`] or
+/// [`ErrorKind::Unsupported`] or [`ErrorKind::OutputUnavailable`],
+/// either at once from [`Backend::open`] or
 /// while loading, before the media is ready. The next backend then opens
 /// the same source, and the commands the app gave so far (play or pause,
 /// a seek, volume, mute, looping) are given to it again. Any other failure
@@ -80,6 +81,7 @@ impl Backend for Fallback {
             ready: false,
             held_info: None,
             refusals: Vec::new(),
+            refusal_kind: ErrorKind::Unsupported,
             wanted: Wanted::default(),
             mounts: 0,
             mounted: None,
@@ -126,10 +128,18 @@ struct Chain {
     held_info: Option<BackendEvent>,
     /// Why each backend passed so far said no, for the final error.
     refusals: Vec<String>,
+    refusal_kind: ErrorKind,
     wanted: Wanted,
     /// Share the current session's guard until the last view disappears.
     mounted: Option<Box<dyn Any>>,
     mounts: usize,
+}
+
+fn retryable(error: &Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::Unsupported | ErrorKind::OutputUnavailable
+    )
 }
 
 impl Chain {
@@ -173,11 +183,8 @@ impl Chain {
                     .detach();
                     return None;
                 }
-                Err(error) if error.kind() == ErrorKind::Unsupported => {
-                    chain
-                        .borrow_mut()
-                        .refusals
-                        .push(format!("{}: {error}", backend.name()));
+                Err(error) if retryable(&error) => {
+                    chain.borrow_mut().refuse(backend.name(), error);
                 }
                 Err(error) => return Some(error),
             }
@@ -199,11 +206,9 @@ impl Chain {
             // Media Foundation reports it as soon as play is asked for,
             // ahead of finding it has no decoder for the media.
             BackendEvent::State(PlaybackState::Loading | PlaybackState::Buffering) => {}
-            BackendEvent::State(PlaybackState::Failed(error))
-                if error.kind() == ErrorKind::Unsupported =>
-            {
+            BackendEvent::State(PlaybackState::Failed(error)) if retryable(&error) => {
                 let name = this.current.as_ref().map_or("?", |current| current.name);
-                this.refusals.push(format!("{name}: {error}"));
+                this.refuse(name, error);
                 this.held_info = None;
                 drop(this);
                 if let Some(error) = Chain::open_next(chain, cx) {
@@ -222,13 +227,21 @@ impl Chain {
         }
     }
 
+    fn refuse(&mut self, name: &str, error: Error) {
+        // A later missing fallback plugin must not hide an output error.
+        if error.kind() == ErrorKind::OutputUnavailable {
+            self.refusal_kind = error.kind();
+        }
+        self.refusals.push(format!("{name}: {error}"));
+    }
+
     fn final_error(&self) -> Error {
         let message = if self.refusals.is_empty() {
             "no backend to try".to_string()
         } else {
             format!("no backend can play this: {}", self.refusals.join("; "))
         };
-        Error::new(ErrorKind::Unsupported, message)
+        Error::new(self.refusal_kind, message)
     }
 }
 

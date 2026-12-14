@@ -67,3 +67,18 @@ class ProbeTest(TestCase):
             with self.assertRaisesRegex(RuntimeError, "timeout"):
                 probe.video(args, record)
             self.assertEqual(record["checkpoint"], "paused")
+
+    @mock.patch("probe.subprocess.check_output")
+    def test_fallback_audio_route(self, output):
+        args = argparse.Namespace(lab=probe.Path("backend"), audio=True, unmounted=False)
+        row = dict(backend="gstreamer", audio=True, presented=0, unmounted=0)
+        output.return_value = json.dumps(row)
+        with mock.patch.object(probe.sys, "platform", "win32"):
+            self.assertEqual(probe.fallback_audio(args), row)
+            with self.assertRaises(RuntimeError):
+                probe.compare.validate_gpui(row, args)
+            for change in (dict(audio=False), dict(presented=1), dict(unmounted=1),
+                           dict(backend="avfoundation"), dict(open_failure="OutputUnavailable")):
+                output.return_value = json.dumps({**row, **change})
+                with self.assertRaises(RuntimeError):
+                    probe.fallback_audio(args)

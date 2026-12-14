@@ -327,3 +327,52 @@ fn close_during_fallback_prevents_late_retry(cx: &mut TestAppContext) {
         assert_eq!(p.presenter(), "image");
     });
 }
+
+#[gpui::test]
+fn output_failure_can_recover_before_ready(cx: &mut TestAppContext) {
+    let (first, _) = backend(
+        "first",
+        Some(Error::new(ErrorKind::OutputUnavailable, "busy")),
+    );
+    let (second, log) = backend("second", None);
+    let player = player(vec![first, second], cx);
+    assert_eq!(log.borrow().opened, 1);
+    sink(&log).state(PlaybackState::Playing);
+    cx.run_until_parked();
+    player.read_with(cx, |player, _| {
+        assert_eq!(player.backend_name(), "second");
+        assert_eq!(player.state(), &PlaybackState::Playing);
+    });
+}
+
+#[gpui::test]
+fn missing_plugin_preserves_the_output_error(cx: &mut TestAppContext) {
+    let (first, log) = backend("native", None);
+    let (second, _) = backend("other", Some(unsupported("plugin missing")));
+    let player = player(vec![first, second], cx);
+    sink(&log).fail(Error::new(ErrorKind::OutputUnavailable, "no sink"));
+    cx.run_until_parked();
+    player.read_with(cx, |player, _| {
+        let PlaybackState::Failed(error) = player.state() else {
+            panic!("expected output failure")
+        };
+        assert_eq!(error.kind(), ErrorKind::OutputUnavailable);
+        assert!(error.message().contains("native: no sink"));
+        assert!(error.message().contains("other: plugin missing"));
+    });
+}
+
+#[gpui::test]
+fn device_loss_after_ready_does_not_restart_the_media(cx: &mut TestAppContext) {
+    let (first, log) = backend("first", None);
+    let (second, other) = backend("second", None);
+    let player = player(vec![first, second], cx);
+    let failure = Error::new(ErrorKind::OutputUnavailable, "device removed");
+    sink(&log).state(PlaybackState::Ready);
+    sink(&log).fail(failure.clone());
+    cx.run_until_parked();
+    assert_eq!(other.borrow().opened, 0);
+    player.read_with(cx, |player, _| {
+        assert_eq!(player.state(), &PlaybackState::Failed(failure))
+    });
+}

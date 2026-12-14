@@ -22,7 +22,10 @@ fn rss() -> f64 {
 
 fn main() {
     let path = std::env::args_os().nth(1).expect("pass a file");
-    let audio = std::env::args().nth(2).as_deref() == Some("--audio");
+    let audio = matches!(
+        std::env::args().nth(2).as_deref(),
+        Some("--audio" | "--probe-audio")
+    );
     gpui_platform::application().run(move |cx| measure(path, audio, cx));
 }
 
@@ -57,6 +60,21 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let wait = |ms| Duration::from_millis(ms);
         cx.background_executor().timer(wait(3000)).await;
+        if audio && std::env::args().nth(2).as_deref() == Some("--probe-audio") {
+            let failure = player.read_with(cx, |p, _| match p.state() {
+                PlaybackState::Failed(error) => Some(json!({
+                    "backend": p.backend_name(),
+                    "audio": true,
+                    "open_failure": format!("{:?}", error.kind()),
+                })),
+                _ => None,
+            });
+            if let Some(failure) = failure {
+                println!("{failure}");
+                cx.update(|cx| cx.quit());
+                return;
+            }
+        }
         let snapshot = |p: &VideoPlayer, _: &App| {
             assert_eq!(p.state(), &PlaybackState::Playing);
             if !audio {

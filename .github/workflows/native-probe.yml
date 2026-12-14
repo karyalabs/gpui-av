@@ -66,9 +66,27 @@ jobs:
           if grep -q '"checkpoint": "seek_timeout"' probe.jsonl; then
             target/release/examples/pacing.exe 'clips/real/Big Buck Bunny.mp4' --probe-lifecycle
           fi
+      - name: Prepare Windows fallback after the native measurements
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Service Audiosrv | Select-Object Status
+          choco install gstreamer -y --no-progress
+      - name: Check WASAPI and platform audio independently
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python experiments/e40-native/probe.py --windows-audio > audio.jsonl || {
+            status=$?
+            if [[ "$status" != 3 ]]; then exit "$status"; fi
+            echo "::warning::Incomplete Windows audio check. Inspect audio.jsonl."
+          }
+          cat audio.jsonl
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: probe-${{ matrix.host }}
-          path: probe.jsonl
+          path: |
+            probe.jsonl
+            audio.jsonl
           if-no-files-found: ignore

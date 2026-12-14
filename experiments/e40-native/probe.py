@@ -38,21 +38,40 @@ def video(args, record):
     raise RuntimeError(f"incomplete lifecycle (exit {status}, phases {phases})")
 
 
-def probe(args):
+def fallback_audio(args):
+    command = [args.lab.resolve(), compare.CLIP, "--probe-audio"]
+    row = json.loads(subprocess.check_output(command, timeout=90))
+    if ("open_failure" in row or row.get("backend") not in ("mediafoundation", "gstreamer")
+            or row.get("audio") is not True or row.get("presented") != 0
+            or row.get("unmounted") != 0):
+        raise RuntimeError(f"expected Windows audio playback: {row}")
+    return row
+
+
+def probe(args, windows_audio=False):
     if sha256(compare.CLIP.read_bytes()).hexdigest() != compare.DIGEST:
         raise ValueError("wrong sample")
     suffix = ".exe" if sys.platform == "win32" else ""
     args.memory = args.threads = args.unmounted = args.software_vulkan = False
-    args.lifecycle = True
+    args.lifecycle = args.probe_audio = True
+    if windows_audio:
+        if sys.platform != "win32":
+            raise ValueError("the fallback probe requires Windows")
+        args.ao = "wasapi"
     failures = []
-    for mode in ("audio", "video"):
+    modes = ("audio",) if windows_audio else ("audio", "video")
+    for mode in modes:
         args.audio = mode == "audio"
         args.lab = args.examples / (("backend" if args.audio else "pacing") + suffix)
         for run in (compare.mpv, compare.gpui):
             record = dict(mode=mode, player=run.__name__, system=platform.system(),
                           machine=platform.machine(), sample=compare.DIGEST)
+            if windows_audio:
+                record["route"] = "wasapi" if run is compare.mpv else "platform-with-gstreamer"
             try:
-                if run is compare.gpui and not args.audio:
+                if windows_audio and run is compare.gpui:
+                    row = fallback_audio(args)
+                elif run is compare.gpui and not args.audio:
                     row = video(args, record)
                     record.pop("checkpoint")
                 else:
@@ -78,7 +97,10 @@ if __name__ == "__main__":
     parser.add_argument("--ao", default="auto")
     parser.add_argument("--vo", default="gpu-next")
     parser.add_argument("--hwdec", default="auto-safe")
-    failures = probe(parser.parse_args())
+    parser.add_argument("--windows-audio", action="store_true",
+                        help="probe mpv WASAPI and platform audio after installing GStreamer")
+    args = parser.parse_args()
+    failures = probe(args, args.windows_audio)
     if failures:
         print(f"Incomplete probe: {failures}", file=sys.stderr)
         sys.exit(3)
