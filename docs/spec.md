@@ -96,6 +96,35 @@ loopback test passed on Mattermost 10.5 with the seeded account.
 All 20 Linux decoder checks passed their assertions. Mixed-rate audio
 switching still emitted GStreamer audio metadata diagnostics.
 
+The [packaged MP4 track test](desktop-release.md#alternate-audio-and-embedded-captions)
+passed on Linux with the expected second audio track, embedded cue and
+dismissal. [Windows](https://github.com/karyalabs/gpui-av/actions/runs/49292122174/job/151661981460)
+passed the same checks. [AVFoundation](https://github.com/karyalabs/gpui-av/actions/runs/49292122174/job/151661980875)
+lists English and English Forced for the single embedded track. Accept
+extra options and require the actual cue. [Ubuntu 26.04](https://github.com/karyalabs/gpui-av/actions/runs/49292122174/job/151661981421)
+kept reporting the initial audio track under GStreamer 1.28.2 and the
+separate decoder suite stalled. All three hosts released 30 players.
+
+The same failures reproduced in a clean Ubuntu 26.04 container. After
+[handling deferred selection](desktop-release.md#asynchronous-track-selection),
+the packaged MP4 check and all 12 GStreamer session tests passed there.
+The Linux 1.26.2 check also passed all 20 decoder assertions. Keep the
+mixed-rate diagnostics on that older version separate from the 1.28 fix.
+
+For gate 5, the [repeated attachment check](desktop-release.md#repeated-attachment-lifecycle)
+released all 300 players over 100 cycles on Linux. File descriptors
+held at 21, threads settled at 20 and neither file stayed open. Resident
+memory rose from 73,736 KiB to 110,364 KiB by cycle 20 and measured
+110,168 KiB at cycle 100. This covers the windowless host. Check native
+output and mounted views separately.
+
+A local merge of [#89](https://github.com/karyalabs/gpui-av/pull/89)
+at 8a3ec3e with [#136](https://github.com/karyalabs/gpui-av/pull/136)
+at dc99eb6 passed 21 Linux decoder assertions. Its E30 isolated PCM test
+matched all 32 windows across both track directions, immediate and delayed
+switches, audio alone and unmounted video. No critical diagnostics were
+logged. This evidence applies only to that combination.
+
 ### Scope on hold
 
 The [research archive](research.md) preserves E1–E66 results, methods,

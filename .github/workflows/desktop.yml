@@ -11,6 +11,8 @@ on:
       - "scripts/check-packages.sh"
       - "scripts/desktop-smoke.rs"
       - "scripts/check-network.py"
+      - "scripts/check-linux.sh"
+      - "scripts/make-desktop-tracks.sh"
       - "scripts/serve.py"
 
 permissions:
@@ -74,3 +76,19 @@ jobs:
           http_proxy: http://127.0.0.1:1
           no_proxy: 127.0.0.1,localhost
         run: python3 scripts/check-network.py
+      - name: Alternate audio and embedded caption
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          bash scripts/make-desktop-tracks.sh 'clips/real/Big Buck Bunny.mp4' tracks.mp4
+          target/debug/desktop-smoke tracks tracks.mp4
+      - name: Repeated failure, recovery, switching and teardown
+        if: "!cancelled() && steps.fixtures.outcome == 'success'"
+        timeout-minutes: 4
+        shell: bash
+        run: target/debug/desktop-smoke lifecycle 'clips/real/Big Buck Bunny.mp4' voice.wav
+
+      - name: Decoder, track, caption and cancellation tests
+        if: "!cancelled() && runner.os == 'Linux' && steps.fixtures.outcome == 'success'"
+        timeout-minutes: 12
+        run: bash scripts/check-linux.sh

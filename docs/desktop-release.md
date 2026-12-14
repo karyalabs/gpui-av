@@ -124,3 +124,46 @@ to cover seek, looping, embedded captions, track selection, missing files
 and standalone audio. The runner needs GStreamer base, good, bad and
 libav plugins, libsoup 3, FFmpeg and sha256sum. A passing assertion does
 not rule out native diagnostics. Inspect stderr for critical errors.
+
+## Alternate audio and embedded captions
+
+Run `bash scripts/make-desktop-tracks.sh "$clip" tracks.mp4`, then
+`"$bin/desktop-smoke" tracks tracks.mp4`. This adapts Karya Labs’
+[E27 fixture](../experiments/e27-tracks/fixture.sh) under the project’s
+[MIT license](../LICENSE). The same eight-second MP4 contains two AAC
+tracks and a timed text cue. The test selects the other audio track,
+checks the actual caption text and disables it during the cue. It checks
+the reported audio selection. Checking the decoded signal or listening
+to the track requires a separate test.
+
+## Repeated attachment lifecycle
+
+Run `"$bin/desktop-smoke" lifecycle "$clip" voice.wav` in one process.
+Set `GPUI_AV_CYCLES=100` for the longer Linux check. By default each of ten cycles opens a missing file, then video and standalone audio.
+The host rotates between closing during seek, closing immediately after
+play and dropping the last handle during seek. Retained handles must stay
+closed, failures must keep their error and every weak handle must expire.
+Linux also checks for remaining descriptors to the two media files and
+prints process memory, file descriptor and thread counts. These short
+runs catch retained players and files. They cannot establish a long-term
+memory ceiling or audible silence.
+
+## Asynchronous track selection
+
+GStreamer 1.28 commits input changes on a streaming thread. A host should
+observe the selected track in later player updates. Reading the index
+immediately after requesting a switch can still return the previous one.
+The Linux test checks the confirmed index and the cue itself. For local
+text switches gpui-av flushes before requesting a new input on 1.28 and
+later, keeping the original order for synchronous selectors.
+
+This adaptation follows the behavior of GStreamer 1.28.2
+[input-selector](https://github.com/GStreamer/gstreamer/blob/1.28.2/subprojects/gstreamer/plugins/elements/gstinputselector.c#L1520-L1678)
+by Julien Moutte, Ronald S. Bultje, Jan Schmidt, Wim Taymans, Andy Wingo,
+Nokia Corporation, Sebastian Dröge and contributors, and
+[playbin](https://github.com/GStreamer/gstreamer/blob/1.28.2/subprojects/gst-plugins-base/gst/playback/gstplaybin2.c#L3124-L3188)
+by Wim Taymans, Sebastian Dröge, Collabora Ltd. and contributors.
+The [property watch API](https://gstreamer.freedesktop.org/documentation/gstreamer/gstelement.html#gst_element_add_property_notify_watch)
+delivers confirmations over the existing bus. Both upstream source headers
+specify LGPL-2.0-or-later. The Rust implementation uses the installed
+library through its public API. No GStreamer source is included.

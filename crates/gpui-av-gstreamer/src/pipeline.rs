@@ -19,6 +19,7 @@ use crate::ffi::{self, Api, GstMessage};
 
 /// Bound both the text appsink and the session's recent cue history.
 pub(crate) const CUE_LIMIT: c_uint = 8;
+const DEFERRED_SELECTION: (u32, u32, u32) = (1, 28, 0);
 
 mod diagnostics;
 #[cfg(any(target_os = "linux", feature = "short-queue"))]
@@ -217,6 +218,7 @@ pub(crate) enum Event {
     State(c_int),
     AsyncDone,
     DurationChanged,
+    TrackChanged,
     ClockLost,
     /// GStreamer lacks a plugin for part of the media: its name, and
     /// whether the part is the picture or the sound.
@@ -517,6 +519,15 @@ impl Pipeline {
                 );
             }
 
+            // Since 1.28 the selector commits the new pad on a streaming
+            // thread. Get the confirmed choice on the regular bus even
+            // when a local audio session has no timer. The element owns
+            // the watches. Neither callback captures a Rust value.
+            if api.version >= DEFERRED_SELECTION {
+                for property in [c"current-audio", c"current-text"] {
+                    (gst.gst_element_add_property_notify_watch)(playbin, property.as_ptr(), 0);
+                }
+            }
             let bus = (gst.gst_element_get_bus)(playbin);
             std::mem::forget(playbin_ref);
             Ok(Self {
@@ -681,6 +692,10 @@ impl Pipeline {
         }
     }
 
+    pub fn deferred_selection(&self) -> bool {
+        self.api.version >= DEFERRED_SELECTION
+    }
+
     pub fn audio_streams(&self) -> i32 {
         self.int_property(c"n-audio")
     }
@@ -793,6 +808,10 @@ impl Pipeline {
             (gst.gst_mini_object_unref)(sample);
             cue
         }
+    }
+
+    pub fn has_text_track(&self, index: usize) -> bool {
+        self.text_sink.is_some() && index < self.int_property(c"n-text").max(0) as usize
     }
 
     /// Reject unavailable tracks before changing the session's display state.
@@ -1028,6 +1047,7 @@ impl Pipeline {
                     Event::State(new)
                 }
                 ffi::GST_MESSAGE_ASYNC_DONE if source == self.playbin => Event::AsyncDone,
+                ffi::GST_MESSAGE_PROPERTY_NOTIFY if source == self.playbin => Event::TrackChanged,
                 ffi::GST_MESSAGE_DURATION_CHANGED => Event::DurationChanged,
                 ffi::GST_MESSAGE_CLOCK_LOST => Event::ClockLost,
                 ffi::GST_MESSAGE_QOS if !source.is_null() && self.sink.is_some() => {
