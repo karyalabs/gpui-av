@@ -78,6 +78,12 @@ The Matty loopback test passed on Mattermost 10.5 with the seeded account.
 All 20 Linux decoder checks passed their assertions. Mixed-rate audio
 switching still emitted GStreamer audio metadata diagnostics.
 
+For gate 5, the [repeated attachment check](desktop-release.md#repeated-attachment-lifecycle)
+released all 30 players on Linux. File descriptors held at 21, threads
+settled at 20 and neither file stayed open. Resident memory rose from
+73,148 to 95,284 KiB over ten cycles. Check whether it stabilizes over a
+longer run before closing this gate.
+
 ### Scope on hold
 
 The [research archive](research.md) preserves E1–E66 results, methods,

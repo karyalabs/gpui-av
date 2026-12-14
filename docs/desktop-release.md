@@ -115,3 +115,15 @@ to cover seek, looping, embedded captions, track selection, missing files
 and standalone audio. The runner needs GStreamer base, good, bad and
 libav plugins, libsoup 3, FFmpeg and sha256sum. A passing assertion does
 not rule out native diagnostics. Inspect stderr for critical errors.
+
+## Repeated attachment lifecycle
+
+Run `"$bin/desktop-smoke" lifecycle "$clip" voice.wav` in one process.
+Each of ten cycles opens a missing file, then video and standalone audio.
+The host rotates between closing during seek, closing immediately after
+play and dropping the last handle during seek. Retained handles must stay
+closed, failures must keep their error and every weak handle must expire.
+Linux also checks for remaining descriptors to the two media files and
+prints process memory, file descriptor and thread counts. These short
+runs catch retained players and files. They cannot establish a long-term
+memory ceiling or audible silence.

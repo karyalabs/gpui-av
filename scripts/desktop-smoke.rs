@@ -1,5 +1,5 @@
 //! Standalone consumer of the packaged public API. Each invocation uses
-//! a real platform event loop, one source and no controls or window.
+//! a real platform event loop and no controls or window.
 use gpui::{App, AsyncApp, Entity};
 use gpui_av_platform::{
     PlaybackState, PlayerEvent, Source, VideoPlayer, audio_player, media_player,
@@ -37,29 +37,135 @@ async fn wait_for(
     }
 }
 
+async fn lifecycle(cx: &mut AsyncApp, video: std::path::PathBuf, audio: std::path::PathBuf) {
+    let missing = video.with_extension("missing.mp4");
+    assert!(!missing.exists());
+    let mut released = Vec::new();
+    for cycle in 0..10 {
+        for (index, path) in [&missing, &video, &audio].into_iter().enumerate() {
+            let player = cx.update(|cx| {
+                let source = Source::file(path.clone());
+                let p = if index == 2 {
+                    audio_player(source, cx)
+                } else {
+                    media_player(source, cx)
+                };
+                p.update(cx, |p, cx| {
+                    p.set_muted(true, cx);
+                    p.play();
+                });
+                p
+            });
+            if index == 0 {
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while !player.read_with(cx, |p, _| matches!(p.state(), PlaybackState::Failed(_))) {
+                    assert!(Instant::now() < deadline, "missing file never failed");
+                    cx.background_executor()
+                        .timer(Duration::from_millis(20))
+                        .await;
+                }
+            } else if cycle % 3 != 1 {
+                wait_for(cx, &player, "recover", |p| {
+                    p.state() == &PlaybackState::Playing
+                        && p.position() > Duration::from_millis(150)
+                })
+                .await;
+                player.update(cx, |p, _| p.seek(Duration::from_secs(2)));
+            }
+            if index == 0 || cycle % 3 != 2 {
+                let retained = player.clone();
+                player.update(cx, |p, cx| {
+                    p.close(cx);
+                    p.close(cx);
+                    p.play();
+                });
+                retained.read_with(cx, |p, _| {
+                    if index == 0 {
+                        assert!(matches!(p.state(), PlaybackState::Failed(_)));
+                    } else {
+                        assert_eq!(p.state(), &PlaybackState::Closed);
+                    }
+                });
+            }
+            released.push(player.downgrade());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(150))
+            .await;
+        assert!(
+            released.iter().all(|p| p.upgrade().is_none()),
+            "retained player in cycle {cycle}"
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let fds = std::fs::read_dir("/proc/self/fd").unwrap().count();
+            let threads = std::fs::read_dir("/proc/self/task").unwrap().count();
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let rss = status
+                .lines()
+                .find(|s| s.starts_with("VmRSS:"))
+                .unwrap_or_default();
+            println!("cycle={cycle} fds={fds} threads={threads} {rss}");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let files = [video.canonicalize().unwrap(), audio.canonicalize().unwrap()];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+            .any(|path| files.contains(&path))
+        {
+            assert!(
+                Instant::now() < deadline,
+                "media files still open after shutdown"
+            );
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        }
+    }
+    println!("released all {} players", released.len());
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let mode = args.next().expect("video, audio, http or denied");
+    let mode = args
+        .next()
+        .expect("video, audio, lifecycle, http or denied");
     let audio = mode == "audio";
     let denied = mode == "denied";
-    let source = if mode == "http" || denied {
-        let port: u16 = args.next().unwrap().into_string().unwrap().parse().unwrap();
-        let path = args.next().unwrap().into_string().unwrap();
-        Source::url(format!("http://127.0.0.1:{port}/{path}")).header(
-            "Authorization",
-            if denied {
-                "Bearer invalid"
-            } else {
-                "Bearer lab"
-            },
-        )
-    } else {
-        assert!(audio || mode == "video");
-        Source::file(args.next().expect("path to a clip over five seconds"))
-    };
     let passed = Rc::new(Cell::new(false));
     let done = passed.clone();
     gpui_platform::headless().run(move |cx: &mut App| {
+        if mode == "lifecycle" {
+            let video = args.next().expect("video file").into();
+            let audio = args.next().expect("audio file").into();
+            cx.spawn(async move |cx| {
+                lifecycle(cx, video, audio).await;
+                done.set(true);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+            return;
+        }
+        let source = if mode == "http" || denied {
+            let port: u16 = args.next().unwrap().into_string().unwrap().parse().unwrap();
+            let path = args.next().unwrap().into_string().unwrap();
+            Source::url(format!("http://127.0.0.1:{port}/{path}")).header(
+                "Authorization",
+                if denied {
+                    "Bearer invalid"
+                } else {
+                    "Bearer lab"
+                },
+            )
+        } else {
+            assert!(audio || mode == "video");
+            Source::file(args.next().expect("path to a clip over five seconds"))
+        };
         let player = if audio {
             audio_player(source, cx)
         } else {

@@ -74,3 +74,7 @@ jobs:
           http_proxy: http://127.0.0.1:1
           no_proxy: 127.0.0.1,localhost
         run: python3 scripts/check-network.py
+      - name: Repeated failure, recovery, switching and teardown
+        timeout-minutes: 4
+        shell: bash
+        run: target/debug/desktop-smoke lifecycle 'clips/real/Big Buck Bunny.mp4' voice.wav
