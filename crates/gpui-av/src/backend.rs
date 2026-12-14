@@ -276,6 +276,10 @@ pub struct Stats {
     /// Frames drawn into the window, each counted once however many window
     /// frames showed it.
     pub frames_presented: u64,
+    /// Presentation timestamp of the most recent counted picture, when
+    /// available. This is the backend timestamp, which may have a different
+    /// origin from the media clock. It does not measure physical scanout.
+    pub last_frame_pts: Option<Duration>,
     /// Missed frames, including reported sink lateness, failed copies and
     /// frames replaced before painting. Coverage depends on the backend.
     pub frames_dropped: u64,
@@ -294,6 +298,7 @@ impl Stats {
     pub fn new(frames_presented: u64, frames_dropped: u64) -> Self {
         Self {
             frames_presented,
+            last_frame_pts: None,
             frames_dropped,
             frames_unmounted: 0,
             max_drift: None,

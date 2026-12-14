@@ -286,6 +286,8 @@ impl VideoPlayer {
 
     /// Moves to `position`, clamped to the media's length. A
     /// [`PlayerEvent::Seeked`] follows when the new frame is ready.
+    /// A newer request can supersede an earlier one before it finishes.
+    /// Wait for the final target rather than counting events per call.
     pub fn seek(&mut self, position: Duration) {
         if let Some(session) = &mut self.session {
             session.seek(position);

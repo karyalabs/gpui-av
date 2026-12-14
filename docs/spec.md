@@ -107,6 +107,12 @@ Work in this order. Close an item with linked measurements or tests.
    authenticated streaming, cancellation, bad input and offline recovery
    through each available backend. Include real audio output, first paint,
    p95 seek-to-picture and sync after seek. Publish failures by platform.
+   [E23](../experiments/e23-seeking/) batches paused local GStreamer
+   seeks until the next foreground turn. Six requests in one update
+   cost 55.23 ms of process CPU on average, down from 70.17 ms. P95
+   to the target picture fell from 95.15 to 76.93 ms. All 160 measured
+   seeks showed the requested timestamp. Track physical output and
+   post-resume sync separately. Playback CPU and RSS did not improve.
 6. [ ] [Shared control design](../experiments/e12-transport/README.md)
    has an initial implementation. Keep the picture unobstructed, with
    a thin seek rail, buffered range, clear play target, aligned elapsed

@@ -82,7 +82,8 @@ fn main() {
         let mode = std::env::args_os()
             .nth(2)
             .and_then(|s| s.into_string().ok());
-        let lifecycle = mode.as_deref() == Some("--lifecycle");
+        let bursts = mode.as_deref() == Some("--seek-bursts");
+        let lifecycle = bursts || mode.as_deref() == Some("--lifecycle");
         let profile = matches!(mode.as_deref(), Some("--profile" | "--profile-blank"));
         let controls = mode.as_deref() == Some("--profile")
             || lifecycle
@@ -270,28 +271,46 @@ fn main() {
                     assert_eq!(p.state(), &PlaybackState::Paused);
                     assert!(p.position().abs_diff(still) < ms(100));
                 });
-                let done = std::rc::Rc::new(std::cell::Cell::new(false));
+                let done = std::rc::Rc::new(std::cell::Cell::new(None));
                 let events = cx.update(|cx| {
                     cx.subscribe(&player, {
                         let done = done.clone();
                         move |_, event, _| {
-                            if matches!(event, PlayerEvent::Seeked(_)) {
-                                done.set(true);
+                            if let PlayerEvent::Seeked(position) = event {
+                                done.set(Some(*position));
                             }
                         }
                     })
                 });
                 let mut seeks = Vec::new();
+                let mut commands = Vec::new();
+                let mut offsets = Vec::new();
+                let mut cpu_samples = Vec::new();
+                let before_seeks = player.read_with(cx, |p, _| p.stats());
                 for offset in [4, 12, 2, 10, 7, 1, 11, 5, 9, 3].repeat(2) {
                     let target = Duration::from_secs(offset);
-                    done.set(false);
+                    done.set(None);
                     let before = player.read_with(cx, |p, _| p.stats().frames_presented);
+                    let cpu = metrics::cpu_time().unwrap();
                     let start = Instant::now();
-                    player.update(cx, |p, _| p.seek(target));
+                    player.update(cx, |p, _| {
+                        if bursts {
+                            for extra in (1..=5).rev() {
+                                p.seek(target + ms(150 * extra));
+                            }
+                        }
+                        p.seek(target);
+                    });
+                    commands.push(start.elapsed().as_secs_f64() * 1000.);
                     loop {
-                        if done.get()
+                        if done.get().is_some_and(|pos| pos.abs_diff(target) < ms(250))
                             && player.read_with(cx, |p, _| {
-                                p.stats().frames_presented > before
+                                let stats = p.stats();
+                                stats.frames_presented > before
+                                    && (!bursts
+                                        || stats
+                                            .last_frame_pts
+                                            .is_some_and(|pts| pts.abs_diff(target) < ms(125)))
                                     && p.position().abs_diff(target) < ms(250)
                             })
                         {
@@ -299,13 +318,30 @@ fn main() {
                         }
                         assert!(
                             start.elapsed() < ms(3000),
-                            "paused seek stalled at {offset}"
+                            "paused seek stalled at {offset}, event {:?}, stats {:?}",
+                            done.get(),
+                            player.read_with(cx, |p, _| p.stats())
                         );
                         cx.background_executor().timer(ms(5)).await;
                     }
                     seeks.push(start.elapsed().as_secs_f64() * 1000.);
+                    offsets.push(player.read_with(cx, |p, _| {
+                        p.stats()
+                            .last_frame_pts
+                            .map(|pts| pts.abs_diff(target).as_secs_f64() * 1000.)
+                    }));
                     cx.background_executor().timer(ms(50)).await;
+                    cpu_samples.push((metrics::cpu_time().unwrap() - cpu).as_secs_f64() * 1000.);
                 }
+                let after_seeks = player.read_with(cx, |p, _| p.stats());
+                row["seek_count_per_update"] = json!(if bursts { 6 } else { 1 });
+                row["seek_commands_ms"] = json!(commands);
+                row["seek_cpu_ms"] = json!(cpu_samples);
+                row["seek_picture_error_ms"] = json!(offsets);
+                row["seek_presented"] =
+                    json!(after_seeks.frames_presented - before_seeks.frames_presented);
+                row["seek_dropped"] =
+                    json!(after_seeks.frames_dropped - before_seeks.frames_dropped);
                 row["seek_ms"] = json!(seeks[0]);
                 row["seek_samples_ms"] = json!(seeks);
                 seeks.sort_by(f64::total_cmp);
