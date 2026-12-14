@@ -75,8 +75,17 @@ Record the OS, backend, device and remaining gaps in the release checklist.
   authenticated sync downloaded identical bytes, then both local files
   played after logout. A main window test opened the saved media and
   checked dismissal and pending request cancellation on channel and
-  server changes. See [Matty setup](https://github.com/karyalabs/matty/blob/9137205/docs/PINS.md#check-against-the-local-mattermost-server).
+  server changes. See [Matty setup](https://github.com/karyalabs/matty/blob/666b0ea/docs/PINS.md#check-against-the-local-mattermost-server).
   Matty's own GPUI overrides apply to this evidence.
+- The [Matty retest](https://github.com/karyalabs/matty/commit/666b0ea23cc6c9b2774b9057bb3314d40530f19a) on Linux with [gpui-av cf77f81](https://github.com/karyalabs/gpui-av/commit/cf77f8129eeabc6384a52fef4e63088645a9b92f)
+  resolved all eight media libraries to 0.1.0 and one GPUI runtime
+  (Matty's ccda7dc). All 860 enabled application library tests passed.
+  The focused preview run passed eight tests including both media types,
+  stale completions, retry and retained handles. Both mock and live
+  attachment runs passed two tests each. These runs used the decoder
+  with muted output. The earlier visual check used b4f2eb5.
+  Matty's pin and [the squash merge](https://github.com/karyalabs/gpui-av/commit/cc6e180cd9a3ce054f81b5faff610c906371c941)
+  have the identical Git tree 5516dcf.
 
 ## Candidate changes
 
