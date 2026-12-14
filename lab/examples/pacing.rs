@@ -18,7 +18,46 @@ mod memory;
 #[path = "../src/metrics.rs"]
 mod metrics;
 
+// E38 keeps the entire 800×530 player laid out, including its controls.
+// Only the host knows which content is hidden behind its opaque panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Open,
+    Covered,
+    Clipped,
+}
+
+impl Panel {
+    fn wrap(self, controls: Entity<gpui_av_player::PlayerView>) -> gpui::AnyElement {
+        let player = div().absolute().w(px(800.)).h(px(530.)).child(controls);
+        let content = match self {
+            Self::Open | Self::Covered => player,
+            Self::Clipped => div()
+                .absolute()
+                .top(px(225.))
+                .bottom_0()
+                .w_full()
+                .overflow_hidden()
+                .child(player.top(px(-225.))),
+        };
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .children((self != Self::Open).then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .w_full()
+                    .h(px(225.))
+                    .bg(rgb(0x25425e))
+            }))
+            .into_any_element()
+    }
+}
+
 struct Embedded {
+    panel: Option<Panel>,
     player: Entity<VideoPlayer>,
     renders: u64,
     overlay: bool,
@@ -34,6 +73,9 @@ impl Render for Embedded {
             return div().size_full().into_any_element();
         }
         if let Some(controls) = &self.controls {
+            if let Some(panel) = self.panel {
+                return panel.wrap(controls.clone());
+            }
             return controls.clone().into_any_element();
         }
         if self.blank_bar {
@@ -84,6 +126,19 @@ fn main() {
         let mode = std::env::args_os()
             .nth(2)
             .and_then(|s| s.into_string().ok());
+        let panel_name = (mode.as_deref() == Some("--occlusion")).then(|| {
+            std::env::args()
+                .nth(3)
+                .expect("pass open, covered or clipped")
+        });
+        let panel = panel_name.as_deref().map(|name| match name {
+            "open" => Panel::Open,
+            "covered" => Panel::Covered,
+            "clipped" => Panel::Clipped,
+            _ => panic!("unknown panel"),
+        });
+        let panel_pixels =
+            panel.is_some() && std::env::args().nth(4).as_deref() == Some("--pixels");
         let bursts = mode.as_deref() == Some("--seek-bursts");
         let captions = mode.as_deref() == Some("--captions");
         // E29 pixel check only. Pair paused embedded captions with
@@ -94,7 +149,8 @@ fn main() {
             .map(|path| {
                 gpui_av::Subtitles::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
             });
-        let lifecycle = captions || bursts || mode.as_deref() == Some("--lifecycle");
+        let lifecycle =
+            panel.is_some() || captions || bursts || mode.as_deref() == Some("--lifecycle");
         let profile = matches!(mode.as_deref(), Some("--profile" | "--profile-blank"));
         let controls = mode.as_deref() == Some("--profile")
             || lifecycle
@@ -121,6 +177,13 @@ fn main() {
                     if captions {
                         player.select_text_track(Some(0));
                     }
+                    if panel.is_some() {
+                        let track = gpui_av::Subtitles::parse(
+                            "WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nBig Buck Bunny\n",
+                        )
+                        .unwrap();
+                        player.set_subtitles(Some(track), cx);
+                    }
                     player.play();
                 });
                 let controls = controls.then(|| {
@@ -131,6 +194,7 @@ fn main() {
                 cx.new(|cx| {
                     cx.observe(&player, |_, _, cx| cx.notify()).detach();
                     Embedded {
+                        panel,
                         player,
                         controls,
                         renders: 0,
@@ -175,6 +239,43 @@ fn main() {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 None
             };
+            if panel_pixels {
+                let player = view.read_with(cx, |v, _| v.player.clone());
+                let target = Duration::from_secs(4);
+                player.update(cx, |p, _| {
+                    p.pause();
+                    p.seek(target);
+                });
+                for _ in 0..500 {
+                    if player.read_with(cx, |p, _| {
+                        p.state() == &PlaybackState::Paused
+                            && p.stats().last_frame_pts == Some(target)
+                    }) {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(10))
+                        .await;
+                }
+                for stage in ["caption", "plain"] {
+                    if stage == "plain" {
+                        player.update(cx, |p, cx| p.set_subtitles(None, cx));
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(300))
+                        .await;
+                    player.read_with(cx, |p, _| {
+                        assert_eq!(p.state(), &PlaybackState::Paused);
+                        assert_eq!(p.stats().last_frame_pts, Some(target));
+                    });
+                    println!("{stage}");
+                    cx.background_executor()
+                        .timer(Duration::from_millis(900))
+                        .await;
+                }
+                cx.update(|cx| cx.quit());
+                return;
+            }
             let (renders, start, position, backend) = view.read_with(cx, snapshot);
             assert!(start.frames_presented > 0, "no picture after warmup");
             if captions {
@@ -213,6 +314,9 @@ fn main() {
                 "view_fps": (!controls).then_some((end_renders - renders) as f64 / elapsed),
                 "max_drift_ms": end.max_drift.map(|d| d.as_secs_f64() * 1000.),
             });
+            if let Some(name) = panel_name {
+                row["panel"] = json!(name);
+            }
             if let Some(active) = memory::snapshot() {
                 row["active_memory"] = active;
             }
