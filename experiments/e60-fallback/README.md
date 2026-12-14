@@ -51,3 +51,29 @@ python3 experiments/e60-fallback/probe.py target/release/gpui-av-lab --backend g
 excerpt transcoded with system FFmpeg. Registry isolation uses the
 [GStreamer contributors' registry implementation](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/blob/1.26.2/subprojects/gstreamer/gst/gstregistry.c)
 (LGPL-2.0-or-later). No media, third-party code or codecs included.
+
+## Hosted Windows follow-up
+
+[Windows job for 22f75d7](https://github.com/karyalabs/gpui-av/actions/runs/49260014066/job/151551360109).
+The direct Media Foundation run passed 14/16 tier A and 10/19 tier B
+clips. The VP9/Opus WebM failed after 2,136 ms with 0xc00d5212
+(no suitable transform). The fallback chain passed all 19 tier B clips.
+
+The separate probe reused that generated 1280×720 30 fps file unchanged.
+Each row requested fallback and opened on Media Foundation. Each ended
+on GStreamer with a picture and a completed seek. The registry existed
+before reopen. These are single Windows lab trials with the same metric
+definitions as above. CPU includes startup and seek. Use the original
+MP4 for player performance comparisons.
+
+| Open | Loader ms | First picture ms | Seek ms | CPU % | RSS MiB | Shown / dropped |
+|---|---:|---:|---:|---:|---:|---:|
+| First | 1597.21 | 2263.35 | 142.94 | 82.40 | 129.2 | 135 / 0 |
+| Retry | shared | 2196.03 | 125.95 | 64.29 | 129.4 | 135 / 1 |
+| Reopen | 46.20 | 2264.53 | 112.28 | 85.03 | 128.0 | 134 / 1 |
+
+The large loader difference did not translate into earlier pictures.
+Time spent trying the native backend can overlap the scan. Trace the
+failure callback and fallback handoff before changing backend order.
+The original timeout did not reproduce. The data cannot identify its
+phase retrospectively or verify hardware decode or HDR display.
