@@ -87,6 +87,12 @@ Record the OS, backend, device and remaining gaps in the release checklist.
   Matty's pin and [the squash merge](https://github.com/karyalabs/gpui-av/commit/cc6e180cd9a3ce054f81b5faff610c906371c941)
   have the identical Git tree 5516dcf.
 
+- [Matty 130b74d](https://github.com/karyalabs/matty/commit/130b74deb29ba17b0ca7a0d2290cd594cce1b059)
+  moved to [gpui-av 15a4287](https://github.com/karyalabs/gpui-av/commit/15a4287da911337ea2455ab30ba39d93da76333e)
+  for GStreamer 1.28 support. The same Linux application, preview and
+  attachment checks passed again, including a fresh seeded server.
+  Clippy, formatting and the dependency isolation checks passed.
+
 ## Candidate changes
 
 The platform crate provides `media_player` and `audio_player` without
@@ -174,3 +180,27 @@ The [property watch API](https://gstreamer.freedesktop.org/documentation/gstream
 delivers confirmations over the existing bus. Both upstream source headers
 specify LGPL-2.0-or-later. The Rust implementation uses the installed
 library through its public API. No GStreamer source is included.
+
+## Device checks
+
+Use a machine with a display and an active audio output for each desktop
+OS. Record the Git revision, OS, decoder and output device with the
+result. Keep fallback results separate from native playback.
+
+1. Run the packaged `play` example with the sample above. Check the first
+   visible picture, motion and sound. Click to pause and resume. Check
+   visible impacts against the corresponding sound before and after pause.
+2. Run `"$bin/listen" voice.wav`. Confirm sound plays without a window,
+   ends at the expected time and stops immediately on exit. On Windows
+   check the native path on a machine with Media Foundation and audio.
+3. In Matty open both the posted and composer files. Seek during playback,
+   mute, unmute and vary volume. Switch directly between the files and
+   verify only one is audible. Scroll away and back, dismiss with Escape,
+   change channel and sign out. Verify silence after each dismissal.
+4. Repeat the sequence with a failed download between successes. Check
+   for a responsive window, released files and sustained growth in
+   process memory. Record any dropped sound, drift or late preview.
+
+Attach results to the [release checklist](spec.md#release-checklist).
+Keep a failed or unavailable device check open. A passing transport log
+alone cannot confirm the display or speaker output.
