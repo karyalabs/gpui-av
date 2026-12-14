@@ -88,9 +88,19 @@ Gate 6 covers the packaged host above, the [Matty pin](https://github.com/karyal
 license checks, CI and [candidate release notes](../CHANGELOG.md).
 The optional controls never enter the standalone host dependency graph.
 
-Gates 3 and 5 still need [device results](desktop-release.md#device-checks)
-including visible frames, audible playback, synchronization and silence
-on dismissal. Windows CI used the GStreamer WAV fallback. Keep the
+Gates 3 and 5 remain open. The [macOS device run](desktop-release.md#macos-device-run-2026-12-14)
+on an M4 Max reproduced a cleanup regression. Closing during a seek left
+seven native items after ten cycles. Cancelling pending AVFoundation
+seeks before detaching the item brought this to zero. All 330 GPUI
+entities expired in a longer run. Without forced window activation, one
+launch missed the first three flashes before video recovered. Four
+subsequent launches showed picture within 0.5 s. The continuous and
+pause/resume retests captured all 14 pairs, sound first. Keep the
+intermittent startup delay open.
+
+Physical sound and lip sync, longer stability runs and the remaining
+[Matty and desktop device checks](desktop-release.md#device-checks)
+still need verification. Windows CI used the GStreamer WAV fallback. Keep the
 mixed-rate GStreamer 1.26 audio issue open until the fix lands.
 
 The [Linux sound server check](desktop-release.md#linux-sound-server-check)
