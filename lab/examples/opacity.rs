@@ -1,4 +1,4 @@
-//! Deterministic fixture for E19 and E24. No decoder or fonts.
+//! Deterministic fixture for E19, E24 and E33. No decoder or fonts.
 use gpui::{
     App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, RenderImage, Styled,
     StyledImage, Window, WindowBounds, WindowOptions, div, img, px, rgb, size,
@@ -11,16 +11,30 @@ struct Strips(Vec<Arc<RenderImage>>);
 impl Strips {
     fn new() -> Self {
         let mut strips = Vec::new();
+        let pattern = std::env::args_os().any(|arg| arg == "--pattern");
         for row in 0..6 {
-            let width = if row == 5 { 320 } else { 640 };
+            let width = match (pattern, row == 5) {
+                (false, false) => 640,
+                (false, true) => 320,
+                // Scale by 1.25 like the 640×360 video in an 800×450 picture.
+                (true, false) => 512,
+                (true, true) => 256,
+            };
             let mut pixels = RgbaImage::from_pixel(width, width / 8, Rgba([40, 100, 240, 255]));
+            if pattern {
+                for (x, y, p) in pixels.enumerate_pixels_mut() {
+                    p[0] = (x ^ y) as u8;
+                    p[1] = (x * 71 + y * 43) as u8;
+                    p[2] = (x * 3 + y * 251) as u8;
+                }
+            }
             match row {
                 1 => {
                     for (x, _, p) in pixels.enumerate_pixels_mut() {
                         p[3] = (x * 255 / (width - 1)) as u8;
                     }
                 }
-                2 => pixels.get_pixel_mut(639, 79)[3] = 0,
+                2 => pixels.get_pixel_mut(width - 1, width / 8 - 1)[3] = 0,
                 _ => {}
             }
             strips.push(Arc::new(RenderImage::new(vec![Frame::new(pixels)])));

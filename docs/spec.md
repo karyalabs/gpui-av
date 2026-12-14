@@ -127,6 +127,13 @@ Work in this order. Close an item with linked measurements or tests.
    Windowless CPU rose from 4.33% to 4.82%. Keep this an optional
    application build choice given loader requirements, slower first
    picture and higher full-player p95 seek latency.
+   [E33](../experiments/e33-interpolation/) tested linear coordinate
+   interpolation for 2D images with constant homogeneous w. All four
+   RGB fixtures matched. Over eight pairs CPU moved from 33.17% to
+   33.08%, RSS from 170.33 to 170.51 MiB and both builds dropped
+   five pictures. mpv x11 measured 17.90% and 79.91 MiB. Retain
+   stock interpolation. Prioritize avoiding work across the whole
+   picture over further coordinate arithmetic changes.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

@@ -16,6 +16,8 @@ def main():
     if compare.sha256(compare.CLIP.read_bytes()).hexdigest() != compare.DIGEST:
         parser.error("run scripts/fetch-real-clips.sh --sample")
     args.audio = False
+    args.unmounted = False
+    args.display = None
     args.lifecycle = True
     args.threads = True
     args.memory = True
