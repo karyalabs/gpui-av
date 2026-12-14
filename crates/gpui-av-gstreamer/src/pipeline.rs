@@ -19,6 +19,7 @@ use crate::ffi::{self, Api, GstMessage};
 
 /// Bound both the text appsink and the session's recent cue history.
 pub(crate) const CUE_LIMIT: c_uint = 8;
+const DEFERRED_SELECTION: (u32, u32, u32) = (1, 28, 0);
 
 mod diagnostics;
 #[cfg(any(target_os = "linux", feature = "short-queue"))]
@@ -271,6 +272,7 @@ pub(crate) enum Event {
     State(c_int),
     AsyncDone,
     DurationChanged,
+    TrackChanged,
     ClockLost,
     /// GStreamer lacks a plugin for part of the media: its name, and
     /// whether the part is the picture or the sound.
@@ -288,20 +290,12 @@ pub(crate) struct Pipeline {
     bus: *mut c_void,
     sink: Option<Object>,
     pub shared: Arc<Shared>,
-    source_setup: Option<Arc<SourceSetup>>,
     /// A local file: all of it is there to play.
     pub(crate) local: bool,
     /// Where playbin sends the selected text track.
     text_sink: Option<Object>,
     /// The colour put in place of the decoder's, when the bin sets one.
     colour: Option<ColorInfo>,
-}
-
-/// Set up either the local hop to our proxy or direct source headers.
-struct SourceSetup {
-    loopback_uri: Option<CString>,
-    headers: Vec<(CString, CString)>,
-    refused: AtomicBool,
 }
 
 pub(crate) enum VideoHint {
@@ -331,8 +325,7 @@ impl VideoHint {
 }
 
 impl Pipeline {
-    /// Builds the pipeline for `uri` without starting it. `headers` go
-    /// with every HTTP request.
+    /// Builds the pipeline without starting it. Only the proxy handles credentials.
     /// `colorimetry` (GStreamer's text for it), when given, replaces what
     /// the decoder says, before the frames are converted.
     pub fn new(
@@ -344,10 +337,7 @@ impl Pipeline {
         events: gpui_av::EventSink,
     ) -> Result<Self, Error> {
         let audio_only = source.is_audio_only();
-        let (uri, headers) = match proxy {
-            Some(proxy) => (proxy.url(), &[][..]),
-            None => (uri, source.headers()),
-        };
+        let uri = proxy.map_or(uri, |proxy| proxy.url());
         let serial_decode = hint.as_ref().is_some_and(VideoHint::serial);
         let video = match hint {
             Some(VideoHint::Mp4(info)) => Some(info),
@@ -365,10 +355,6 @@ impl Pipeline {
         let colorimetry = colour_override.as_deref();
         let local = uri.starts_with("file:");
         let uri = c_string(uri)?;
-        let headers = headers
-            .iter()
-            .map(|(name, value)| Ok((c_string(name)?, c_string(value)?)))
-            .collect::<Result<Vec<_>, Error>>()?;
         let gst = &api.gst;
         let gobject = &api.gobject;
         // SAFETY: plain GStreamer construction calls with valid strings; every
@@ -566,18 +552,11 @@ impl Pipeline {
                 ptr::null::<c_void>(),
             );
 
-            let source_setup = (proxy.is_some() || !headers.is_empty()).then(|| {
-                Arc::new(SourceSetup {
-                    loopback_uri: proxy.map(|_| uri.clone()),
-                    headers,
-                    refused: AtomicBool::new(false),
-                })
-            });
-            if let Some(setup) = &source_setup {
-                let data = Arc::into_raw(setup.clone());
+            if proxy.is_some() {
+                let data = Box::into_raw(Box::new(uri.clone()));
                 (gobject.g_signal_connect_data)(
                     playbin,
-                    c"source-setup".as_ptr(),
+                    c"element-setup".as_ptr(),
                     on_source_setup as *mut c_void,
                     data as *mut c_void,
                     Some(release_setup),
@@ -612,6 +591,15 @@ impl Pipeline {
                 );
             }
 
+            // Since 1.28 the selector commits the new pad on a streaming
+            // thread. Get the confirmed choice on the regular bus even
+            // when a local audio session has no timer. The element owns
+            // the watches. Neither callback captures a Rust value.
+            if api.version >= DEFERRED_SELECTION {
+                for property in [c"current-audio", c"current-text"] {
+                    (gst.gst_element_add_property_notify_watch)(playbin, property.as_ptr(), 0);
+                }
+            }
             let bus = (gst.gst_element_get_bus)(playbin);
             std::mem::forget(playbin_ref);
             Ok(Self {
@@ -620,20 +608,11 @@ impl Pipeline {
                 bus,
                 sink,
                 shared,
-                source_setup,
                 local,
                 text_sink,
                 colour,
             })
         }
-    }
-
-    /// Whether the source playbin chose for the URL cannot send request
-    /// headers, so the media must not play.
-    pub fn headers_refused(&self) -> bool {
-        self.source_setup
-            .as_ref()
-            .is_some_and(|setup| setup.refused.load(Ordering::Acquire))
     }
 
     /// Asks for a state; returns false when GStreamer refused at once.
@@ -783,6 +762,10 @@ impl Pipeline {
         } else {
             0
         }
+    }
+
+    pub fn deferred_selection(&self) -> bool {
+        self.api.version >= DEFERRED_SELECTION
     }
 
     pub fn audio_streams(&self) -> i32 {
@@ -945,6 +928,10 @@ impl Pipeline {
             target: BlockedPad::new(self.api, target)?,
             _previous: BlockedPad::new(self.api, previous)?,
         })
+    }
+
+    pub fn has_text_track(&self, index: usize) -> bool {
+        self.text_sink.is_some() && index < self.int_property(c"n-text").max(0) as usize
     }
 
     /// Reject unavailable tracks before changing the session's display state.
@@ -1180,6 +1167,7 @@ impl Pipeline {
                     Event::State(new)
                 }
                 ffi::GST_MESSAGE_ASYNC_DONE if source == self.playbin => Event::AsyncDone,
+                ffi::GST_MESSAGE_PROPERTY_NOTIFY if source == self.playbin => Event::TrackChanged,
                 ffi::GST_MESSAGE_DURATION_CHANGED => Event::DurationChanged,
                 ffi::GST_MESSAGE_CLOCK_LOST => Event::ClockLost,
                 ffi::GST_MESSAGE_QOS if !source.is_null() && self.sink.is_some() => {
@@ -1496,72 +1484,77 @@ unsafe extern "C" fn on_source_setup(
     // SAFETY: `data` is the source setup this handler was connected with,
     // alive until `release_setup`; `source` is a valid element.
     unsafe {
-        let setup = &*(data as *const SourceSetup);
-        if let Some(uri) = &setup.loopback_uri {
-            // souphttpsrc reads http_proxy as a fixed resolver, ignoring
-            // no_proxy. Use GIO's direct connection only for the exact
-            // URL our own server generated. Upstream libsoup lookups keep
-            // their usual proxy policy. Both properties are strings on
-            // GstSoupHTTPSrc. g_object_get returns an owned copy.
-            let name = (api.gobject.g_type_name_from_instance)(source);
-            if ffi::string(name).as_deref() != Some("GstSoupHTTPSrc") {
-                return;
-            }
-            let mut location: *mut c_char = ptr::null_mut();
-            (api.gobject.g_object_get)(
-                source,
-                c"location".as_ptr(),
-                &mut location,
-                ptr::null::<c_void>(),
-            );
-            if location.is_null() {
-                return;
-            }
-            let local = std::ffi::CStr::from_ptr(location) == uri.as_c_str();
-            (api.glib.g_free)(location.cast());
-            if local {
-                (api.gobject.g_object_set)(
-                    source,
-                    c"proxy".as_ptr(),
-                    c"direct://".as_ptr(),
-                    ptr::null::<c_void>(),
-                );
-            }
+        // HLS creates additional sources for its segments. They may
+        // receive a location either before or after element-setup.
+        let name = (api.gobject.g_type_name_from_instance)(source);
+        if ffi::string(name).as_deref() != Some("GstSoupHTTPSrc") {
             return;
         }
-        // G_OBJECT_GET_CLASS: the class pointer is an instance's first field.
-        let class = *(source as *const *mut c_void);
-        if (api.gobject.g_object_class_find_property)(class, c"extra-headers".as_ptr()).is_null() {
-            // The session fails the media rather than play it without them.
-            setup.refused.store(true, Ordering::Release);
-            return;
-        }
-        let structure = (api.gst.gst_structure_new_empty)(c"extra-headers".as_ptr());
-        for (name, value) in &setup.headers {
-            (api.gst.gst_structure_set)(
-                structure,
-                name.as_ptr(),
-                G_TYPE_STRING,
-                value.as_ptr(),
-                ptr::null::<c_void>(),
-            );
-        }
-        (api.gobject.g_object_set)(
+        let owned = Box::new((*data.cast::<CString>()).clone());
+        (api.gobject.g_signal_connect_data)(
             source,
-            c"extra-headers".as_ptr(),
-            structure,
-            ptr::null::<c_void>(),
+            c"notify::location".as_ptr(),
+            on_location as *mut c_void,
+            Box::into_raw(owned).cast(),
+            Some(release_setup),
+            0,
         );
-        (api.gst.gst_structure_free)(structure);
+        on_location(source, ptr::null_mut(), data);
     }
 }
 
-/// `G_TYPE_STRING`: fundamental type 16, shifted by two.
-const G_TYPE_STRING: usize = 16 << 2;
+unsafe extern "C" fn on_location(source: *mut c_void, _property: *mut c_void, data: *mut c_void) {
+    let Ok(api) = ffi::api() else { return };
+    // SAFETY: the signal keeps the CString alive. Both properties on
+    // GstSoupHTTPSrc are strings. g_object_get returns an owned copy.
+    unsafe {
+        let uri = &*data.cast::<CString>();
+        let mut location: *mut c_char = ptr::null_mut();
+        (api.gobject.g_object_get)(
+            source,
+            c"location".as_ptr(),
+            &mut location,
+            ptr::null::<c_void>(),
+        );
+        if location.is_null() {
+            return;
+        }
+        // souphttpsrc ignores no_proxy for a fixed http_proxy. Bypass it
+        // only for our loopback port and this proxy's unguessable path.
+        // The upstream fetcher's proxy configuration stays unchanged.
+        let local = proxy_location(
+            uri.as_bytes(),
+            std::ffi::CStr::from_ptr(location).to_bytes(),
+        );
+        (api.glib.g_free)(location.cast());
+        if local {
+            (api.gobject.g_object_set)(
+                source,
+                c"proxy".as_ptr(),
+                c"direct://".as_ptr(),
+                ptr::null::<c_void>(),
+            );
+        }
+    }
+}
+
+fn proxy_location(entry: &[u8], location: &[u8]) -> bool {
+    // HlsProxy emits /<token>/<number>/<filename>.
+    let Some((idx, _)) = entry
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, b)| **b == b'/')
+        .nth(1)
+    else {
+        return false;
+    };
+    location.starts_with(&entry[..=idx])
+}
 
 unsafe extern "C" fn release_setup(data: *mut c_void, _closure: *mut c_void) {
-    // SAFETY: the pointer came from `Arc::into_raw` in `Pipeline::new`.
-    drop(unsafe { Arc::from_raw(data as *const SourceSetup) });
+    // SAFETY: the pointer came from `Box::into_raw` in `Pipeline::new`.
+    drop(unsafe { Box::from_raw(data.cast::<CString>()) });
 }
 
 unsafe extern "C" fn release_shared(data: *mut c_void) {
@@ -1789,6 +1782,29 @@ fn strip_markup(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn direct_connection_is_scoped_to_one_playlist_proxy() {
+        use super::proxy_location;
+        let entry = b"http://127.0.0.1:8010/token/0/list.m3u8";
+        assert!(proxy_location(entry, entry));
+        assert!(proxy_location(
+            entry,
+            b"http://127.0.0.1:8010/token/1/file.ts"
+        ));
+        assert!(!proxy_location(
+            entry,
+            b"http://127.0.0.1:8010/token2/1/file.ts"
+        ));
+        assert!(!proxy_location(
+            entry,
+            b"http://127.0.0.1:8011/token/1/file.ts"
+        ));
+        assert!(!proxy_location(
+            entry,
+            b"https://example.test/token/1/file.ts"
+        ));
+    }
+
     #[test]
     fn a_missing_picture_or_sound_decoder_is_essential() {
         let av1 = r#"missing-plugin, type=(string)decoder, detail=(GstCaps)"video/x-av1\,\ interlace-mode\=\(string\)progressive", name=(string)"AV1\ decoder";"#;

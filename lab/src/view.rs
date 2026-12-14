@@ -152,6 +152,13 @@ impl LabView {
         }
     }
 
+    /// Name of the selected backend, even while a fallback tries its children.
+    pub fn selected_backend(&self) -> Option<&'static str> {
+        self.backends
+            .get(self.backend)
+            .map(|backend| backend.name())
+    }
+
     /// Stops and drops the current player, leaving the stage empty.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.playing = None;

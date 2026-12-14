@@ -12,6 +12,8 @@ use std::{
 
 #[path = "support/captions.rs"]
 mod captions;
+#[path = "support/loading.rs"]
+mod loading;
 #[path = "support/memory.rs"]
 mod memory;
 #[path = "../src/metrics.rs"]
@@ -31,8 +33,29 @@ fn main() {
 }
 
 fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
+    if std::env::args().nth(2).as_deref() == Some("--probe-unused") {
+        let cpu = metrics::cpu_time().unwrap();
+        let initial = rss();
+        let started = Instant::now();
+        loading::init(cx);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            println!(
+                "{}",
+                json!({
+                    "seconds": started.elapsed().as_secs_f64(),
+                    "cpu_ms": (metrics::cpu_time().unwrap()-cpu).as_secs_f64()*1000.,
+                    "initial_mib": initial,
+                    "final_mib": rss(),
+                })
+            );
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+        return;
+    }
     let captions = std::env::args().nth(2).as_deref() == Some("--captions");
-    gpui_av_platform::init(cx);
+    loading::init(cx);
     let source = Source::file(path);
     let initial = rss();
     let started = Instant::now();
@@ -140,7 +163,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         cx.background_executor().timer(wait(250)).await;
         let paused = player.read_with(cx, |p, _| p.position());
         let cpu = metrics::cpu_time().unwrap();
-        let switches = (captions || audio).then(captions::switches).flatten();
+        let switches = captions::switches();
         let idle = Instant::now();
         cx.background_executor().timer(wait(2000)).await;
         let idle_cpu =
@@ -188,7 +211,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         if let Some(startup) = startup {
             result["startup"] = startup;
         }
-        if captions || audio {
+        if let Some(switches) = switches {
             result["paused_switches"] = json!(switches);
         }
         if let Some(active) = memory {

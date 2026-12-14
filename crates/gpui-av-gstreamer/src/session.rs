@@ -286,13 +286,6 @@ impl Inner {
         if self.failed {
             return;
         }
-        if self.pipeline.headers_refused() {
-            self.fail(Error::new(
-                ErrorKind::Unsupported,
-                "GStreamer's source for this URL cannot send request headers",
-            ));
-            return;
-        }
         if let Some(error) = self.truncated() {
             self.fail(error);
             return;
@@ -363,7 +356,7 @@ impl Inner {
                         self.events.seeked(position);
                     }
                 }
-                Event::DurationChanged => {
+                Event::DurationChanged | Event::TrackChanged => {
                     if self.loaded {
                         self.send_info();
                     }
@@ -467,7 +460,7 @@ impl Inner {
             }
             return self.pipeline.select_track(kind, index);
         }
-        if kind != TrackKind::Text {
+        if kind != TrackKind::Text || !self.pipeline.has_text_track(index) {
             return false;
         }
         let changed = self.pipeline.text_track() != Some(index);
@@ -477,6 +470,13 @@ impl Inner {
             && self.pending_seek.is_none()
             && self.seeking.is_none();
         let position = refresh.then(|| self.pipeline.position()).flatten();
+        // On 1.28+ a flush sent while the input selector has a pending
+        // pad change can block on its streaming lock. Flush before
+        // requesting the new pad. Older selectors switch synchronously.
+        let deferred = self.pipeline.deferred_selection();
+        if deferred && let Some(position) = position {
+            self.flush_at(position);
+        }
         if !self.pipeline.select_track(kind, index) {
             return false;
         }
@@ -486,7 +486,7 @@ impl Inner {
         }
         // playbin can have buffered the old stream all the way to EOS.
         // Flush local queues without generating a user seek completion.
-        if let Some(position) = position {
+        if !deferred && let Some(position) = position {
             self.flush_at(position);
         }
         true
@@ -1290,7 +1290,9 @@ mod tests {
                 p.play();
                 p
             });
-            await_player(&player, cx, |p| p.state() == &PlaybackState::Playing);
+            await_player(&player, cx, |p| {
+                p.state() == &PlaybackState::Playing && p.info().audio_track == Some(1)
+            });
             player.update(cx, |p, _| {
                 let tracks = |kind| p.info().tracks.iter().filter(|t| t.kind == kind).count();
                 assert_eq!(tracks(TrackKind::Audio), 2);

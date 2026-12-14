@@ -30,11 +30,12 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MEDIA_ENGINE_EVENT_DURATIONCHANGE, MF_MEDIA_ENGINE_EVENT_ENDED, MF_MEDIA_ENGINE_EVENT_ERROR,
     MF_MEDIA_ENGINE_EVENT_FORMATCHANGE, MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA,
     MF_MEDIA_ENGINE_EVENT_PAUSE, MF_MEDIA_ENGINE_EVENT_PLAYING, MF_MEDIA_ENGINE_EVENT_SEEKED,
-    MF_MEDIA_ENGINE_EVENT_TIMEUPDATE, MF_MEDIA_ENGINE_EVENT_WAITING, MF_MEDIA_ENGINE_TIMEDTEXT,
-    MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_MT_MAJOR_TYPE, MF_SD_LANGUAGE, MF_SD_STREAM_NAME,
-    MF_TIMED_TEXT_CUE_EVENT, MF_TIMED_TEXT_CUE_EVENT_ACTIVE, MF_TIMED_TEXT_CUE_EVENT_CLEAR,
-    MF_TIMED_TEXT_ERROR_CODE, MF_TIMED_TEXT_TRACK_KIND_METADATA, MF_VERSION, MFCreateAttributes,
-    MFCreateMFByteStreamOnStream, MFMediaType_Audio, MFSTARTUP_FULL, MFStartup,
+    MF_MEDIA_ENGINE_EVENT_SEEKING, MF_MEDIA_ENGINE_EVENT_TIMEUPDATE, MF_MEDIA_ENGINE_EVENT_WAITING,
+    MF_MEDIA_ENGINE_TIMEDTEXT, MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_MT_MAJOR_TYPE,
+    MF_SD_LANGUAGE, MF_SD_STREAM_NAME, MF_TIMED_TEXT_CUE_EVENT, MF_TIMED_TEXT_CUE_EVENT_ACTIVE,
+    MF_TIMED_TEXT_CUE_EVENT_CLEAR, MF_TIMED_TEXT_ERROR_CODE, MF_TIMED_TEXT_TRACK_KIND_METADATA,
+    MF_VERSION, MFCreateAttributes, MFCreateMFByteStreamOnStream, MFMediaType_Audio,
+    MFSTARTUP_FULL, MFStartup,
 };
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
@@ -106,7 +107,7 @@ impl Backend for MediaFoundationBackend {
                         let started = started.map_err(|error| {
                             Error::new(
                                 ErrorKind::Other,
-                                format!("cannot start the local proxy for {url}: {error}"),
+                                format!("cannot start the local proxy: {error}"),
                             )
                         })?;
                         let local = started.url().to_string();
@@ -473,10 +474,44 @@ impl MfSession {
         }));
         inner.borrow().sink.state(PlaybackState::Loading);
         let weak: Weak<RefCell<Inner>> = Rc::downgrade(&inner);
-        let events = cx.spawn(async move |_| {
+        let events = cx.spawn(async move |cx| {
+            // A controller can seek before its first view exists. In frame
+            // server mode Media Foundation can withhold SEEKED until a tick.
+            // Keep at most one short-lived driver, owned by this session.
+            let mut seek_driver = None;
             while let Ok(event) = receiver.recv().await {
                 let Some(inner) = weak.upgrade() else { break };
+                let kind = event.event as i32;
                 inner.borrow_mut().handle(event);
+                if kind == MF_MEDIA_ENGINE_EVENT_SEEKED.0
+                    || kind == MF_MEDIA_ENGINE_EVENT_PLAYING.0
+                    || kind == MF_MEDIA_ENGINE_EVENT_ERROR.0
+                {
+                    drop(seek_driver.take());
+                } else if kind == MF_MEDIA_ENGINE_EVENT_SEEKING.0
+                    && inner.borrow().awaiting_frame.is_some()
+                    && inner.borrow().last_paint.is_none()
+                {
+                    let weak = weak.clone();
+                    seek_driver = Some(cx.spawn(async move |cx| {
+                        loop {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(16))
+                                .await;
+                            let Some(session) = weak.upgrade() else { break };
+                            let mut session = session.borrow_mut();
+                            if session.last_paint.is_some()
+                                || session.failed
+                                || !session
+                                    .awaiting_frame
+                                    .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+                            {
+                                break;
+                            }
+                            session.take_frame();
+                        }
+                    }));
+                }
             }
         });
         let source = ranges.map(|ranges| {
@@ -494,17 +529,35 @@ impl MfSession {
             let reading = cx.background_spawn(async move {
                 let file = std::fs::File::open(&path)?;
                 let mut reader = std::io::BufReader::new(file);
+                // Media Foundation can jump straight to the declared duration
+                // at a short read, even with most of the file missing.
+                if gpui_av_remux::mp4_media_truncated(&mut reader).unwrap_or(false) {
+                    return Ok(None);
+                }
                 let length = gpui_av_remux::fragmented_mp4_length(&mut reader)?;
                 let text = gpui_av_remux::mp4_text_tracks(&mut reader).unwrap_or_else(|error| {
                     log(&format!("reading the MP4's text tracks failed: {error}"));
                     Vec::new()
                 });
-                std::io::Result::Ok((length, text))
+                std::io::Result::Ok(Some((length, text)))
             });
             let weak = Rc::downgrade(&inner);
             cx.spawn(async move |_| {
                 let (length, text) = match reading.await {
-                    Ok(read) => read,
+                    Ok(Some(read)) => read,
+                    Ok(None) => {
+                        if let Some(inner) = weak.upgrade() {
+                            let mut inner = inner.borrow_mut();
+                            if !inner.failed {
+                                inner.failed = true;
+                                inner.sink.fail(Error::new(
+                                    ErrorKind::Decode,
+                                    "the MP4 media data extends beyond the end of the file",
+                                ));
+                            }
+                        }
+                        return;
+                    }
                     Err(error) => {
                         log(&format!("reading the fragments' length failed: {error}"));
                         (None, Vec::new())
@@ -666,6 +719,16 @@ impl Inner {
             let painting = self
                 .last_paint
                 .is_some_and(|painted| painted.elapsed() < Duration::from_millis(500));
+            // The frame server needs ticks to drain video at EOS even
+            // when the host has no window. Use its own clock events, not
+            // a redraw timer. Never copy hidden frames or count them as
+            // presented. Let paused seeks keep their first picture.
+            // SAFETY: read-only queries on this engine's main thread.
+            if !painting
+                && unsafe { self.engine.HasVideo().as_bool() && !self.engine.IsPaused().as_bool() }
+            {
+                let _ = self.tick();
+            }
             if painting && self.run.stalled_at(position) {
                 self.failed = true;
                 self.sink.fail(Error::new(
@@ -998,7 +1061,7 @@ impl Inner {
         // SAFETY: the seek and pause query run on the engine's main thread.
         if let Err(error) = unsafe { self.engine.SetCurrentTime(position.as_secs_f64()) } {
             log(&format!("seek failed: {error}"));
-        } else if self.shown.is_some() && unsafe { self.engine.IsPaused() }.as_bool() {
+        } else if unsafe { self.engine.IsPaused().as_bool() && self.engine.HasVideo().as_bool() } {
             // A frame server can require ticks before it signals SEEKED.
             // Wake only mounted video views. The event remains authoritative.
             self.awaiting_frame = Some(Instant::now());
@@ -1006,8 +1069,8 @@ impl Inner {
         }
     }
 
-    /// Copies the frame due now into a new image, when the engine has one.
-    fn take_frame(&mut self) {
+    /// Advance the frame server without allocating a GPUI image.
+    fn tick(&self) -> Option<i64> {
         let mut pts = 0i64;
         // SAFETY: OnVideoStreamTick fills `pts`; its HRESULT is S_OK only
         // when a new frame is due (S_FALSE, also a success, means none),
@@ -1019,12 +1082,19 @@ impl Inner {
                 &mut pts,
             )
         };
-        if hr != windows::Win32::Foundation::S_OK {
-            return;
-        }
+        (hr == windows::Win32::Foundation::S_OK).then_some(pts)
+    }
+
+    /// Copies the frame due now into a new image, when the engine has one.
+    fn take_frame(&mut self) {
+        let Some(pts) = self.tick() else { return };
         match self.copy_frame() {
             Ok(Some(image)) => {
-                if let Some(old) = self.shown.replace(image) {
+                // A headless seek can replace an image before any paint.
+                // Only a drawn image can have a texture to retire.
+                if let Some(old) = self.shown.replace(image)
+                    && self.last_paint.is_some()
+                {
                     self.retired.push(old);
                 }
                 self.presented += 1;

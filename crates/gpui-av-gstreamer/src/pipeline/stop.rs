@@ -26,7 +26,6 @@ pub(super) fn defer(pipeline: &Pipeline) -> bool {
     // Never start preroll during drop. Require a completed pause before
     // returning. The 2 ms timeout only bounds the second get_state call.
     if !pipeline.local
-        || pipeline.source_setup.is_some()
         || !settled(pipeline, ffi::GST_STATE_PLAYING, 0)
         || !pipeline.set_state(ffi::GST_STATE_PAUSED)
         || !settled(pipeline, ffi::GST_STATE_PAUSED, 2_000_000)

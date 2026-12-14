@@ -13,6 +13,8 @@ use serde_json::json;
 
 #[path = "support/captions.rs"]
 mod captions;
+#[path = "support/loading.rs"]
+mod loading;
 #[path = "support/memory.rs"]
 mod memory;
 #[path = "../src/metrics.rs"]
@@ -122,7 +124,7 @@ fn server_cpu() -> Option<f64> {
 fn main() {
     let path = std::env::args_os().nth(1).expect("pass the path to a film");
     gpui_platform::application().run(move |cx: &mut App| {
-        gpui_av_platform::init(cx);
+        loading::init(cx);
         let mode = std::env::args_os()
             .nth(2)
             .and_then(|s| s.into_string().ok());
@@ -326,9 +328,21 @@ fn main() {
                 std::thread::sleep(Duration::from_millis(250));
             }
             let observed = if probe || timing {
+                let executor = cx.background_executor().clone();
                 Some(cx.background_executor().spawn(async move {
                     timer.await;
-                    wall.elapsed()
+                    // Sample process counters before foreground dispatch. Keep
+                    // the final interval and all playback counters separate.
+                    let wake = wall.elapsed();
+                    let used = metrics::cpu_time().and_then(|now| now.checked_sub(cpu));
+                    // Reading Linux smaps can take a full frame. Dispatch
+                    // independently, then join after the foreground snapshot.
+                    let rss = executor.spawn(async move {
+                        let begin = wall.elapsed();
+                        let bytes = metrics::resident_memory();
+                        (begin, bytes, wall.elapsed())
+                    });
+                    (wake, used, rss, wall.elapsed())
                 }).await)
             } else {
                 timer.await;
@@ -336,7 +350,6 @@ fn main() {
             };
             let interval = wall.elapsed();
             let cpu = metrics::cpu_time().unwrap() - cpu;
-            let timer_sample = observed.map(|wake| (wake, interval.saturating_sub(wake)));
             let elapsed = interval.as_secs_f64();
             let server_percent = server_cpu()
                 .zip(server_start)
@@ -385,10 +398,19 @@ fn main() {
                     "replaced": b.replaced - a.replaced,
                 });
             }
-            if let Some((wake, dispatch)) = timer_sample {
+            if let Some((wake, used, rss, sampled)) = observed {
+                let (begin, bytes, finish) = rss.await;
                 row["timer"] = json!({
                     "background_ns": wake.as_nanos(),
-                    "foreground_wait_ns": dispatch.as_nanos(),
+                    // Keep E40's original wake-to-resume field, including the
+                    // new sample cost. E63 reports the remainder separately.
+                    "foreground_wait_ns": interval.saturating_sub(wake).as_nanos(),
+                    "sample_ns": sampled.saturating_sub(wake).as_nanos(),
+                    "dispatch_ns": interval.saturating_sub(sampled).as_nanos(),
+                    "cpu_percent": used.map(|u| u.as_secs_f64() * 100. / wake.as_secs_f64()),
+                    "rss_mib": bytes.map(|n| n as f64 / 1048576.),
+                    "rss_start_ns": begin.as_nanos(),
+                    "rss_end_ns": finish.as_nanos(),
                     "guard_requested": guard,
                 });
             }
@@ -484,12 +506,12 @@ fn main() {
                 cx.background_executor().timer(ms(250)).await;
                 let still = player.read_with(cx, |p, _| p.position());
                 let baseline = metrics::cpu_time().unwrap();
-                let switches = captions.then(captions::switches).flatten();
+                let switches = captions::switches();
                 let idle = Instant::now();
                 cx.background_executor().timer(ms(2000)).await;
                 let used = (metrics::cpu_time().unwrap() - baseline).as_secs_f64();
                 row["paused_cpu_percent"] = json!(100. * used / idle.elapsed().as_secs_f64());
-                if captions {
+                if switches.is_some() {
                     row["paused_switches"] =
                         json!(switches.and_then(|start| captions::switches()?.checked_sub(start)));
                 }

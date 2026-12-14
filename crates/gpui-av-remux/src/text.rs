@@ -3,6 +3,7 @@
 //! Foundation's MP4 source drops them entirely).
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::time::Duration;
 
 use crate::fragments::{box_header, child, children, read_body, u32_at, u64_at, version_flags};
@@ -38,9 +39,10 @@ pub struct Mp4Cue {
 /// none for a file without any, or one that is not an MP4. Only the
 /// `moov` and the text samples are read.
 pub fn mp4_text_tracks<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Mp4TextTrack>> {
-    let Some(moov) = find_moov(reader)? else {
+    let Some(length) = find_moov(reader)? else {
         return Ok(Vec::new());
     };
+    let moov = read_body(reader, length)?;
     let mut tracks = Vec::new();
     for (kind, trak) in children(&moov) {
         if kind != b"trak" {
@@ -115,65 +117,141 @@ pub struct Mp4VideoInfo {
     pub colour: Option<Mp4Colour>,
 }
 
-/// Read video geometry and colour without decoding samples.
+/// Read the first video description without loading sample tables or media.
 pub fn mp4_video_info<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Mp4VideoInfo>> {
-    let Some(moov) = find_moov(reader)? else {
+    let Some(length) = find_moov(reader)? else {
         return Ok(None);
     };
-    for (kind, trak) in children(&moov) {
-        if kind != b"trak" {
+    let mut movie = Movie { reader, at: 0 };
+    let mut tracks = 0..length;
+    while let Some(mut track) = movie.child(&mut tracks, b"trak")? {
+        let Some(mut media) = movie.child(&mut track, b"mdia")? else {
             continue;
-        }
-        let Some(mdia) = child(trak, b"mdia") else {
+        };
+        let Some(handler) = movie.child(&mut media.clone(), b"hdlr")? else {
             continue;
         };
         // hdlr: version and flags, pre-defined, then the handler type.
-        if child(mdia, b"hdlr").and_then(|hdlr| hdlr.get(8..12)) != Some(b"vide") {
+        if handler.end - handler.start < 12 || movie.read::<4>(handler.start + 8)? != *b"vide" {
             continue;
         }
-        let Some((format, entry)) = child(mdia, b"minf")
-            .and_then(|minf| child(minf, b"stbl"))
-            .and_then(|stbl| child(stbl, b"stsd"))
-            .and_then(|stsd| children(stsd.get(8..)?).next())
-            .filter(|(_, entry)| entry.len() >= 78)
-        else {
+        for kind in [b"minf", b"stbl", b"stsd"] {
+            let Some(child) = movie.child(&mut media, kind)? else {
+                return Ok(None);
+            };
+            media = child;
+        }
+        // Skip the full box flags and entry count, then take only the first entry.
+        media.start += 8;
+        let Some((format, mut entry)) = movie.next(&mut media)? else {
             return Ok(None);
         };
-        // ISO visual sample entry, after the 8-byte box header.
-        let width = u16::from_be_bytes([entry[24], entry[25]]);
-        let height = u16::from_be_bytes([entry[26], entry[27]]);
-        // A visual sample entry's own fields take 78 bytes; boxes follow.
-        let colr = children(&entry[78..])
-            .find(|(kind, body)| *kind == b"colr" && body.starts_with(b"nclx"))
-            .map(|(_, body)| body);
-        let colour = colr.and_then(|colr| {
-            let code = |at: usize| Some(u16::from_be_bytes(colr.get(at..at + 2)?.try_into().ok()?));
-            Some(Mp4Colour {
-                primaries: code(4)?,
-                transfer: code(6)?,
-                matrix: code(8)?,
-                full_range: colr.get(10)? & 0x80 != 0,
-            })
-        });
+        if entry.end - entry.start < 78 {
+            return Ok(None);
+        }
+        let [a, b, c, d] = movie.read(entry.start + 24)?;
+        entry.start += 78;
         return Ok(Some(Mp4VideoInfo {
-            format: format.try_into().expect("four-byte box type"),
-            width,
-            height,
-            colour,
+            format,
+            width: u16::from_be_bytes([a, b]),
+            height: u16::from_be_bytes([c, d]),
+            colour: movie.colour(entry)?,
         }));
     }
     Ok(None)
 }
 
-fn find_moov<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
+// Track the current offset so BufReader can seek within its existing
+// buffer. Each search is bounded by its parent, without allocating a
+// buffer sized by the file. Offsets start over at the moov body.
+struct Movie<'a, R> {
+    reader: &'a mut R,
+    at: u64,
+}
+
+impl<R: Read + Seek> Movie<'_, R> {
+    fn jump(&mut self, offset: u64) -> io::Result<()> {
+        if self.at != offset {
+            if let Some(delta) = offset.checked_signed_diff(self.at) {
+                self.reader.seek_relative(delta)?;
+            } else {
+                // Only possible for top-level boxes in a very large file.
+                self.reader.seek(SeekFrom::Start(offset))?;
+            }
+            self.at = offset;
+        }
+        Ok(())
+    }
+
+    fn read<const N: usize>(&mut self, offset: u64) -> io::Result<[u8; N]> {
+        self.jump(offset)?;
+        let mut data = [0; N];
+        self.reader.read_exact(&mut data)?;
+        self.at += N as u64;
+        Ok(data)
+    }
+
+    fn next(&mut self, parent: &mut Range<u64>) -> io::Result<Option<([u8; 4], Range<u64>)>> {
+        let left = parent.end.saturating_sub(parent.start);
+        if left < 8 {
+            return Ok(None);
+        }
+        self.jump(parent.start)?;
+        // Even a malformed extended header must stay inside its parent.
+        let mut bounded = self.reader.take(left);
+        let header = box_header(&mut bounded, left);
+        self.at = parent.end - bounded.limit();
+        match header {
+            Ok(Some((kind, _, size))) => {
+                parent.start += size;
+                Ok(Some((kind, self.at..parent.start)))
+            }
+            Ok(None) => Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && bounded.limit() == 0 => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn child(&mut self, parent: &mut Range<u64>, kind: &[u8; 4]) -> io::Result<Option<Range<u64>>> {
+        while let Some((found, body)) = self.next(parent)? {
+            if found == *kind {
+                return Ok(Some(body));
+            }
+        }
+        Ok(None)
+    }
+
+    fn colour(&mut self, mut entry: Range<u64>) -> io::Result<Option<Mp4Colour>> {
+        while let Some(body) = self.child(&mut entry, b"colr")? {
+            let size = body.end - body.start;
+            if size < 4 || self.read::<4>(body.start)? != *b"nclx" {
+                continue;
+            }
+            if size < 11 {
+                return Ok(None);
+            }
+            let [a, b, c, d, e, f, range] = self.read(body.start + 4)?;
+            return Ok(Some(Mp4Colour {
+                primaries: u16::from_be_bytes([a, b]),
+                transfer: u16::from_be_bytes([c, d]),
+                matrix: u16::from_be_bytes([e, f]),
+                full_range: range & 0x80 != 0,
+            }));
+        }
+        Ok(None)
+    }
+}
+
+fn find_moov<R: Read + Seek>(reader: &mut R) -> io::Result<Option<u64>> {
     let file_length = reader.seek(SeekFrom::End(0))?;
-    let mut at = 0u64;
-    while at + 8 <= file_length {
-        reader.seek(SeekFrom::Start(at))?;
-        let Some((kind, header, size)) = box_header(reader, file_length - at)? else {
-            break;
-        };
-        if at == 0
+    let mut movie = Movie {
+        reader,
+        at: file_length,
+    };
+    let mut file = 0..file_length;
+    let mut first = true;
+    while let Some((kind, body)) = movie.next(&mut file)? {
+        if first
             && !matches!(
                 &kind,
                 b"ftyp" | b"moov" | b"mdat" | b"free" | b"wide" | b"skip"
@@ -182,13 +260,10 @@ fn find_moov<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
             return Ok(None);
         }
         if &kind == b"moov" {
-            let body = size - header;
-            if body > MAX_MOOV {
-                return Ok(None);
-            }
-            return read_body(reader, body).map(Some);
+            let length = body.end - body.start;
+            return Ok((length <= MAX_MOOV).then_some(length));
         }
-        at += size;
+        first = false;
     }
     Ok(None)
 }
@@ -438,6 +513,82 @@ mod tests {
             mp4_video_info(&mut video(&entry)).unwrap().unwrap().colour,
             Some(colour)
         );
+    }
+
+    fn video_track(entry: &[u8]) -> Vec<u8> {
+        let mut descriptions = words(&[1]);
+        descriptions.extend(boxed(b"avc1", entry));
+        let stsd = full(b"stsd", 0, &descriptions);
+        let hdlr = full(b"hdlr", 0, b"\0\0\0\0vide");
+        let minf = boxed(b"minf", &boxed(b"stbl", &stsd));
+        // A handler after minf requires seeking back within the same track.
+        boxed(b"trak", &boxed(b"mdia", &[minf, hdlr].concat()))
+    }
+
+    #[test]
+    fn video_probe_skips_large_tables_and_non_video_tracks() {
+        struct Counted(io::Cursor<Vec<u8>>, usize);
+        impl Read for Counted {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let n = self.0.read(buf)?;
+                self.1 += n;
+                Ok(n)
+            }
+        }
+        impl Seek for Counted {
+            fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+                self.0.seek(pos)
+            }
+        }
+
+        let mut entry = vec![0; 78];
+        entry.extend(boxed(b"colr", b"prof"));
+        entry.extend(boxed(b"colr", b"nclx\0\x09\0\x10\0\x09\x80"));
+        let mut audio = full(b"hdlr", 0, b"\0\0\0\0soun");
+        audio.extend(boxed(b"minf", &vec![0; 1024 * 1024]));
+        let mut body = boxed(b"trak", &boxed(b"mdia", &audio));
+        body.extend(video_track(&entry));
+        body.extend(boxed(b"free", &vec![0; 1024 * 1024]));
+        let mut file = boxed(b"ftyp", b"isom");
+        file.extend(boxed(b"mdat", &vec![0; 1024 * 1024]));
+        file.extend(1u32.to_be_bytes());
+        file.extend(b"moov");
+        file.extend((16 + body.len() as u64).to_be_bytes());
+        file.extend(body);
+        let mut reader = io::BufReader::new(Counted(io::Cursor::new(file), 0));
+        let colour = mp4_video_colour(&mut reader).unwrap().unwrap();
+        assert_eq!(
+            (colour.primaries, colour.transfer, colour.matrix),
+            (9, 16, 9)
+        );
+        assert!(colour.full_range);
+        assert!(reader.get_ref().1 <= 32 * 1024);
+    }
+
+    #[test]
+    fn video_probe_respects_parent_boundaries_and_first_video_track() {
+        let mut entry = vec![0; 78];
+        entry.extend(1u32.to_be_bytes());
+        entry.extend(b"colr"); // Missing extended size. The next track is not part of colr.
+        let mut following = vec![0; 78];
+        following.extend(boxed(b"colr", b"nclx\0\x01\0\x01\0\x01\x80"));
+        let tracks = [video_track(&entry), video_track(&following)].concat();
+        let mut file = io::Cursor::new(boxed(b"moov", &tracks));
+        let info = mp4_video_info(&mut file).unwrap().unwrap();
+        assert_eq!(info.colour, None);
+
+        // An invalid first entry must not silently pick the second track.
+        let tracks = [video_track(&entry[..77]), video_track(&following)].concat();
+        let mut file = io::Cursor::new(boxed(b"moov", &tracks));
+        assert!(mp4_video_info(&mut file).unwrap().is_none());
+    }
+
+    #[test]
+    fn malformed_child_does_not_consume_the_following_track() {
+        let mut body = boxed(b"trak", &boxed(b"mdia", b"\0\0\0\x01hdlr"));
+        body.extend(video_track(&[0; 78]));
+        let mut file = io::Cursor::new(boxed(b"moov", &body));
+        assert!(mp4_video_info(&mut file).unwrap().is_some());
     }
 
     #[test]

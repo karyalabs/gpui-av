@@ -71,6 +71,39 @@ pub(crate) fn box_header<R: Read>(
     reader: &mut R,
     left: u64,
 ) -> io::Result<Option<([u8; 4], u64, u64)>> {
+    let (kind, header, size) = declared_header(reader, left)?;
+    Ok((size >= header && size <= left).then_some((kind, header, size)))
+}
+
+/// Detect a local MP4 whose media box explicitly extends beyond EOF.
+/// Only inspect the first 32 top-level boxes and skip all payloads.
+/// False means inconclusive, including for size-zero boxes that extend
+/// to EOF. Never infer corruption from a clock jump or a short video track.
+pub fn mp4_media_truncated<R: Read + Seek>(reader: &mut R) -> io::Result<bool> {
+    let length = reader.seek(SeekFrom::End(0))?;
+    let mut at = 0;
+    for _ in 0..32 {
+        let left = length - at;
+        if left < 8 {
+            break;
+        }
+        reader.seek(SeekFrom::Start(at))?;
+        let (kind, header, size) = declared_header(reader, left)?;
+        if at == 0 && &kind != b"ftyp" {
+            break;
+        }
+        if size > left {
+            return Ok(&kind == b"mdat");
+        }
+        if size < header {
+            break;
+        }
+        at += size;
+    }
+    Ok(false)
+}
+
+fn declared_header<R: Read>(reader: &mut R, left: u64) -> io::Result<([u8; 4], u64, u64)> {
     let mut start = [0u8; 8];
     reader.read_exact(&mut start)?;
     let kind = [start[4], start[5], start[6], start[7]];
@@ -84,10 +117,7 @@ pub(crate) fn box_header<R: Read>(
         }
         size => (8, u64::from(size)),
     };
-    if size < header || size > left {
-        return Ok(None);
-    }
-    Ok(Some((kind, header, size)))
+    Ok((kind, header, size))
 }
 
 pub(crate) fn read_body<R: Read>(reader: &mut R, length: u64) -> io::Result<Vec<u8>> {
@@ -370,4 +400,17 @@ mod tests {
         file.extend_from_slice(&boxed(b"mdat", &[0; 100])[..50]);
         assert_eq!(length(&file), Some(Duration::from_secs(1)));
     }
+}
+
+#[test]
+fn only_explicit_media_overruns_in_mp4_are_truncation() {
+    let check = |data: &[u8]| mp4_media_truncated(&mut io::Cursor::new(data)).unwrap();
+    let mp4 = b"\0\0\0\x10ftypisom0000\0\0\0\x08moov";
+    let with = |tail: &[u8]| check(&[&mp4[..], tail].concat());
+    assert!(with(b"\0\0\0\x0cmdatabc"));
+    assert!(with(b"\0\0\0\x01mdat\xff\xff\xff\xff\xff\xff\xff\xff"));
+    assert!(!with(b"\0\0\0\x0cmdatabcd"));
+    assert!(!with(b"\0\0\0\0mdatabc"));
+    assert!(!with(b"\0\0\0\x0cfreeabc"));
+    assert!(!check(b"\0\0\0\x0cmdatabc"));
 }

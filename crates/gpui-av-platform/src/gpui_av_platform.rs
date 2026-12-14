@@ -1,11 +1,19 @@
 //! The right gpui-av backends for each platform, in one call.
 //!
-//! ```ignore
-//! // Once, at startup.
-//! gpui_av_platform::init(cx);
-//! // From then on.
-//! let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
+//! This crate re-exports the core playback API. No controls dependency is needed.
+//!
+//! ```no_run
+//! use gpui_av_platform::{Source, media_player, audio_player};
+//! # fn example(cx: &mut gpui::App, path: &std::path::Path, voice: bool) {
+//! let source = Source::file(path);
+//! let player = if voice { audio_player(source, cx) } else { media_player(source, cx) };
+//! player.update(cx, |p, _| p.play());
+//! // Keep the entity until playback should stop.
+//! # }
 //! ```
+//!
+//! Both helpers respect the backend registered by the host. Without one,
+//! they construct the platform fallback for this player only.
 //!
 //! [`init`] sets a [`Fallback`] over [`backends`] as gpui-av's default
 //! backend, so media the first backend refuses as unsupported is tried on
@@ -32,26 +40,43 @@
 
 use std::rc::Rc;
 
-use gpui::App;
-use gpui_av::{Backend, Fallback};
+use gpui::{App, AppContext, Entity};
+pub use gpui_av::*;
+
+/// Open media using the host's configured backend or the platform defaults.
+/// Keep the returned entity alive and call play when ready.
+pub fn media_player(source: Source, cx: &mut App) -> Entity<VideoPlayer> {
+    let backend = default_backend(cx).unwrap_or_else(|| Rc::new(backend()));
+    cx.new(|cx| VideoPlayer::with_backend(source, backend, cx))
+}
+
+/// Open an audio session without creating any view or video element.
+/// The shared transport supports seek, volume, mute, looping and observation.
+pub fn audio_player(source: Source, cx: &mut App) -> Entity<VideoPlayer> {
+    media_player(source.audio_only(), cx)
+}
 
 /// This platform's backends, the first choice first. Empty when every
 /// backend that runs here is turned off.
-// Each push is behind its own `cfg`, so `vec![..]` cannot list them.
-#[allow(clippy::vec_init_then_push)]
 pub fn backends() -> Vec<Rc<dyn Backend>> {
-    let mut backends: Vec<Rc<dyn Backend>> = Vec::new();
-    #[cfg(all(feature = "avfoundation", target_os = "macos"))]
-    backends.push(Rc::new(gpui_av_avfoundation::AvFoundationBackend::new()));
-    #[cfg(all(feature = "mediafoundation", windows))]
-    backends.push(Rc::new(
-        gpui_av_mediafoundation::MediaFoundationBackend::new(),
-    ));
-    #[cfg(all(feature = "gstreamer", not(target_family = "wasm")))]
-    backends.push(Rc::new(gpui_av_gstreamer::GStreamerBackend::new()));
-    #[cfg(all(feature = "web", target_family = "wasm"))]
-    backends.push(Rc::new(gpui_av_web::WebBackend::new()));
-    backends
+    configured_backends(true)
+}
+
+fn configured_backends(_preload: bool) -> Vec<Rc<dyn Backend>> {
+    vec![
+        #[cfg(all(feature = "avfoundation", target_os = "macos"))]
+        Rc::new(gpui_av_avfoundation::AvFoundationBackend::new()),
+        #[cfg(all(feature = "mediafoundation", windows))]
+        Rc::new(gpui_av_mediafoundation::MediaFoundationBackend::new()),
+        #[cfg(all(feature = "gstreamer", not(target_family = "wasm")))]
+        Rc::new(if _preload {
+            gpui_av_gstreamer::GStreamerBackend::new()
+        } else {
+            gpui_av_gstreamer::GStreamerBackend
+        }),
+        #[cfg(all(feature = "web", target_family = "wasm"))]
+        Rc::new(gpui_av_web::WebBackend::new()),
+    ]
 }
 
 /// [`backends`], tried in order.
@@ -64,6 +89,14 @@ pub fn init(cx: &mut App) {
     gpui_av::set_default_backend(Rc::new(backend()), cx);
 }
 
+/// Install the same playback chain as [`init`], delaying GStreamer loading
+/// until a player actually tries it. Useful for hosts where playback is
+/// rare or the system backend handles most media. The first GStreamer
+/// open may take longer while the plugin registry initializes.
+pub fn init_on_demand(cx: &mut App) {
+    gpui_av::set_default_backend(Rc::new(Fallback::new(configured_backends(false))), cx);
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -72,6 +105,11 @@ mod tests {
             .iter()
             .map(|backend| backend.name())
             .collect();
+        let deferred: Vec<_> = super::configured_backends(false)
+            .iter()
+            .map(|backend| backend.name())
+            .collect();
+        assert_eq!(deferred, names);
         #[cfg(target_os = "macos")]
         assert_eq!(names, ["avfoundation", "gstreamer"]);
         #[cfg(windows)]

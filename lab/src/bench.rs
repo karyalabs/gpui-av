@@ -64,12 +64,20 @@ pub struct Report {
 pub struct ClipResult {
     /// The clip's name.
     pub clip: String,
-    /// The backend's name.
+    /// Backend selected in the lab, including the fallback chain.
+    pub requested_backend: &'static str,
+    /// Backend reported immediately after open, before asynchronous events.
+    pub initial_backend: &'static str,
+    /// Backend reported at the end of the trial.
     pub backend: &'static str,
     /// How the backend presents frames.
     pub presenter: &'static str,
     /// `played`, `failed` or `timed_out`.
     pub outcome: &'static str,
+    /// Where the deadline expired, if any.
+    pub timeout_phase: Option<&'static str>,
+    /// Time through the first picture, audio start, failure or startup timeout.
+    pub startup_ms: f64,
     /// The error, when the clip failed.
     pub error: Option<ErrorReport>,
     /// Whether the outcome and the reported properties are what the
@@ -291,17 +299,25 @@ async fn run_one(
     let cpu_before = metrics::cpu_time();
     let opened = Instant::now();
     view.update(cx, |view, cx| view.select(job.clip, backend, cx));
-    let backend_name = view.read_with(cx, |view, cx| {
-        view.player().map(|player| player.read(cx).backend_name())
+    let (requested_backend, initial_backend) = view.read_with(cx, |view, cx| {
+        Some((
+            view.selected_backend()?,
+            view.player()?.read(cx).backend_name(),
+        ))
     })?;
-    let must_fail = expected.is_some_and(|expected| expected.must_fail_on(backend_name));
 
     // 1. The first frame, or a failure.
     let (mut last, started) =
         wait_until(view, cx, START_TIMEOUT, |now| now.failed() || now.started()).await?;
-    let time_to_first_frame =
-        (started && last.stats.frames_presented > 0).then(|| opened.elapsed());
-    let mut timed_out = !started;
+    let startup = opened.elapsed();
+    let time_to_first_frame = (started && last.stats.frames_presented > 0).then_some(startup);
+    // The initial backend can refuse asynchronously. Apply manifest
+    // exceptions to the backend that actually reached playback.
+    let at_start_backend = view.read_with(cx, |view, cx| {
+        view.player().map(|player| player.read(cx).backend_name())
+    })?;
+    let must_fail = expected.is_some_and(|expected| expected.must_fail_on(at_start_backend));
+    let mut timeout_phase = (!started).then_some("startup");
 
     // 2. Play and count, or wait for the failure the manifest promises.
     let at_start = last.stats;
@@ -312,7 +328,7 @@ async fn run_one(
         if must_fail {
             let (now, failed) = wait_until(view, cx, FAIL_TIMEOUT, Snapshot::failed).await?;
             last = now;
-            timed_out = !failed;
+            timeout_phase = (!failed).then_some("expected_failure");
         } else {
             let wanted = expected
                 .and_then(|expected| expected.play_seconds)
@@ -355,7 +371,7 @@ async fn run_one(
         .await?;
         seek = now.last_seek;
         if !finished {
-            timed_out = true;
+            timeout_phase = Some("seek");
         }
         last = now;
     }
@@ -363,8 +379,9 @@ async fn run_one(
     let wall = opened.elapsed();
     let cpu = cpu_percent(cpu_before, metrics::cpu_time(), wall);
     let memory = metrics::resident_memory();
-    let presenter = view.read_with(cx, |view, cx| {
-        view.player().map(|player| player.read(cx).presenter())
+    let (backend_name, presenter) = view.read_with(cx, |view, cx| {
+        let player = view.player()?.read(cx);
+        Some((player.backend_name(), player.presenter()))
     })?;
     view.update(cx, |view, cx| view.close(cx));
 
@@ -375,7 +392,7 @@ async fn run_one(
         }),
         _ => None,
     };
-    let outcome = match (&error, timed_out) {
+    let outcome = match (&error, timeout_phase.is_some()) {
         (Some(_), _) => "failed",
         (None, true) => "timed_out",
         (None, false) => "played",
@@ -394,6 +411,10 @@ async fn run_one(
     let due = frames_presented + frames_dropped;
     Some(ClipResult {
         clip: job.name.clone(),
+        requested_backend,
+        initial_backend,
+        timeout_phase,
+        startup_ms: millis(startup),
         backend: backend_name,
         presenter,
         outcome,
@@ -592,8 +613,8 @@ impl Report {
         let mut backends: Vec<&str> = Vec::new();
         let mut clips: Vec<&str> = Vec::new();
         for result in &self.results {
-            if !backends.contains(&result.backend) {
-                backends.push(result.backend);
+            if !backends.contains(&result.requested_backend) {
+                backends.push(result.requested_backend);
             }
             if !clips.contains(&result.clip.as_str()) {
                 clips.push(&result.clip);
@@ -611,7 +632,7 @@ impl Report {
                     match self
                         .results
                         .iter()
-                        .find(|result| result.clip == clip && result.backend == *backend)
+                        .find(|result| result.clip == clip && result.requested_backend == *backend)
                     {
                         None => String::new(),
                         Some(result) if result.pass => "✓".to_string(),
@@ -756,6 +777,73 @@ mod tests {
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(json["results"][0]["reported"]["width"], 320);
         assert_eq!(json["results"][1]["error"]["kind"], "Unsupported");
+    }
+
+    #[gpui::test]
+    fn asynchronous_refusal_uses_the_playing_backend_and_keeps_both_columns(
+        cx: &mut TestAppContext,
+    ) {
+        struct Refusal;
+        impl Backend for Refusal {
+            fn name(&self) -> &'static str {
+                "refusal"
+            }
+
+            fn open(
+                &self,
+                source: Source,
+                events: gpui_av::EventSink,
+                cx: &mut gpui::App,
+            ) -> Result<Box<dyn gpui_av::Session>, gpui_av::Error> {
+                // Fail via the event queue after open succeeds. The fallback
+                // must discard any subsequent events from this first session.
+                events.fail(gpui_av::Error::new(gpui_av::ErrorKind::Unsupported, "skip"));
+                TestPatternBackend.open(source, events, cx)
+            }
+        }
+
+        let fallback = gpui_av::Fallback::new([
+            Rc::new(Refusal) as Rc<dyn Backend>,
+            Rc::new(TestPatternBackend),
+        ]);
+        let backends: Vec<Rc<dyn Backend>> = vec![Rc::new(fallback), Rc::new(TestPatternBackend)];
+        let clips = vec![Clip {
+            label: "short".into(),
+            source: Source::url("pattern://160x90?fps=30&duration=1"),
+        }];
+        let jobs = [Job {
+            clip: 0,
+            name: "short".into(),
+            expected: Some(Expected {
+                expect: Outcome::Fails,
+                may_play_on: vec!["test-pattern".into()],
+                ..Expected::default()
+            }),
+        }];
+        let (view, cx) = cx
+            .add_window_view(|_, cx| LabView::new(backends, clips, Settings::default(), false, cx));
+        let report = Rc::new(RefCell::new(None));
+        cx.update(|_, cx| {
+            let report = report.clone();
+            cx.spawn(async move |cx| {
+                let finished = run(&view, &jobs, &[0, 1], 0.1, cx).await;
+                *report.borrow_mut() = Some(finished);
+            })
+            .detach();
+        });
+        pump(cx, || report.borrow().is_some());
+        let report = report.take().unwrap();
+        let first = &report.results[0];
+        assert_eq!(first.requested_backend, "fallback");
+        assert_eq!(first.initial_backend, "refusal");
+        assert_eq!(first.backend, "test-pattern");
+        assert_eq!(first.timeout_phase, None);
+        assert_eq!(first.time_to_first_frame_ms, Some(first.startup_ms));
+        assert_eq!(report.passed, 2);
+        assert_eq!(
+            report.coverage().lines().next(),
+            Some("| clip | fallback | test-pattern |")
+        );
     }
 
     #[gpui::test]

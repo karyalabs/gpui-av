@@ -1,0 +1,169 @@
+# Desktop release checks
+
+0.1.0 is in preparation. The version in Cargo.toml identifies the candidate.
+Publication stays disabled. Do not use a crates.io version until release.
+
+## Build a consumer from the packages
+
+Run from a fresh checkout with Rust 1.100.1 and the platform prerequisites
+from the [README](../README.md). The script uses Bash, tar and cmp. On
+Windows run it in Git Bash.
+
+```sh
+bash scripts/check-packages.sh
+```
+
+Cargo 1.100.1 can report “no hash listed for gpui-av” when verifying
+unpublished siblings from its own temporary registry. The script builds
+the tarballs with Cargo in a disposable copy, extracts them into a second
+workspace and compares each MIT notice against the repository license.
+It builds the normalized packages together, then builds the video and
+audio examples and a transport check as a separate application with
+one media dependency. Only the eight unpublished gpui-av packages are
+resolved locally. The consumer uses the stock GPUI registry packages.
+The check rejects a controls dependency in the consumer graph.
+
+The lab is excluded. Platform-specific code remains conditional, so each
+desktop OS must build its own packages. The script honors CARGO_TARGET_DIR.
+For a disconnected build, cache dependencies on the same OS with
+`cargo fetch --locked` and run the check once while connected. Then use
+`CARGO_NET_OFFLINE=true bash scripts/check-packages.sh`. Keep the toolchain,
+system libraries and local media available.
+
+## Exercise transport
+
+Use [Big Buck Bunny](https://www.bigbuckbunny.org/) © 2008 Blender
+Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+FFmpeg creates a local mono excerpt of its soundtrack for the voice test.
+No codec, video or soundtrack ships with the library.
+
+```sh
+bash scripts/fetch-real-clips.sh --sample
+clip='clips/real/Big Buck Bunny.mp4'
+ffmpeg -v error -i "$clip" -map 0:a:0 -t 8 -ac 1 -ar 44100 -c:a pcm_s16le voice.wav
+bin="${CARGO_TARGET_DIR:-target}/debug"
+"$bin/desktop-smoke" video "$clip"
+"$bin/desktop-smoke" audio voice.wav
+```
+
+Both runs use the application event loop with no window. They check
+metadata, mute and volume state, clock progress, pause, seek completion,
+resume, looping, end, explicit close and release of the GPUI entity.
+The transport sequence follows [Matty’s authenticated attachment test](https://github.com/karyalabs/matty/blob/e1b153a/crates/matty-app/tests/media_attachments.rs)
+by Karya Labs ([MIT, © 2026 Aryakumar Jha](https://github.com/karyalabs/matty/blob/e1b153a/LICENSE)).
+This independently implemented host uses the platform event loop in
+place of the application test executor.
+
+The [desktop workflow](../.github/workflows/desktop.yml) runs these
+checks separately for each OS. A passing muted check cannot verify
+speakers, lip sync or the visible picture. On a machine with sound and
+a display, run `"$bin/play" "$clip"` and `"$bin/listen" voice.wav`.
+Check first picture, sound, pause and resume, end and dismissal.
+Record the OS, backend, device and remaining gaps in the release checklist.
+
+## Consumer evidence
+
+- [Matty #1995](https://github.com/karyalabs/matty/pull/1995) exercises
+  Matty's sync download and playback API with an authenticated test endpoint.
+- [Matty #1996](https://github.com/karyalabs/matty/pull/1996) connects the
+  main window and composer to a single preview. Linux fixture checks
+  covered the saved card, local composer, scrolling away and back, seek,
+  switching to audio, Escape and Close. The video file descriptor was
+  absent after Escape. See the PR for the before and after captures.
+  A second test used a disposable Mattermost 10.5 server on loopback.
+  The seeded user posted both files. Anonymous requests were denied,
+  authenticated sync downloaded identical bytes, then both local files
+  played after logout. A main window test opened the saved media and
+  checked dismissal and pending request cancellation on channel and
+  server changes. See [Matty setup](https://github.com/karyalabs/matty/blob/666b0ea/docs/PINS.md#check-against-the-local-mattermost-server).
+  Matty's own GPUI overrides apply to this evidence.
+- The [Matty retest](https://github.com/karyalabs/matty/commit/666b0ea23cc6c9b2774b9057bb3314d40530f19a) on Linux with [gpui-av cf77f81](https://github.com/karyalabs/gpui-av/commit/cf77f8129eeabc6384a52fef4e63088645a9b92f)
+  resolved all eight media libraries to 0.1.0 and one GPUI runtime
+  (Matty's ccda7dc). All 860 enabled application library tests passed.
+  The focused preview run passed eight tests including both media types,
+  stale completions, retry and retained handles. Both mock and live
+  attachment runs passed two tests each. These runs used the decoder
+  with muted output. The earlier visual check used b4f2eb5.
+  Matty's pin and [the squash merge](https://github.com/karyalabs/gpui-av/commit/cc6e180cd9a3ce054f81b5faff610c906371c941)
+  have the identical Git tree 5516dcf.
+
+## Candidate changes
+
+The platform crate provides `media_player` and `audio_player` without
+controls. Hosts can opt into `gpui-av-player` for controls and one active
+attachment with `release_on_close`. The libraries remain experimental.
+See the [checklist](spec.md) for outstanding work before release.
+
+## Network sources
+
+Use `Source::url(url).header("Authorization", value)` for authenticated
+HTTP(S). The player rejects malformed headers before opening a backend.
+Keep Range under the backend's control. Credentials should only reach
+the source origin, including after redirects. GStreamer requires libsoup 3
+for this path. Without it authenticated requests fail as unsupported.
+The AVFoundation HLS path with headers needs a URL ending in .m3u8.
+Source debug output omits URLs and header values. Avoid logging URLs
+or raw diagnostics from other tools and system decoders.
+
+After building the packages and fetching the sample, run
+`python3 scripts/check-network.py`. It starts a loopback-only test server,
+checks an invalid token, exercises same-origin and cross-origin redirects,
+and plays a short HLS VOD remux. It checks server requests for ranges
+and credential routing. The harness uses only dummy credentials. It
+does not establish adaptive switching, live streaming or arbitrary
+network proxy support.
+
+On Linux with GStreamer 1.26.2, the fixed-proxy check passed on the
+packaged host. To reproduce it, set `http_proxy=http://127.0.0.1:1` and
+`no_proxy=127.0.0.1,localhost` for that command. The intentional dead proxy
+exposes HLS segments that accidentally leave loopback.
+
+Run `bash scripts/check-linux.sh` for the Linux decoder tests. It uses
+the same MP4, FFmpeg and the [existing track fixture](../experiments/e27-tracks/fixture.sh)
+to cover seek, looping, embedded captions, track selection, missing files
+and standalone audio. The runner needs GStreamer base, good, bad and
+libav plugins, libsoup 3, FFmpeg and sha256sum. A passing assertion does
+not rule out native diagnostics. Inspect stderr for critical errors.
+
+## Alternate audio and embedded captions
+
+Run `bash scripts/make-desktop-tracks.sh "$clip" tracks.mp4`, then
+`"$bin/desktop-smoke" tracks tracks.mp4`. This adapts Karya Labs’
+[E27 fixture](../experiments/e27-tracks/fixture.sh) under the project’s
+[MIT license](../LICENSE). The same eight-second MP4 contains two AAC
+tracks and a timed text cue. The test selects the other audio track,
+checks the actual caption text and disables it during the cue. It checks
+the reported audio selection. Checking the decoded signal or listening
+to the track requires a separate test.
+
+## Repeated attachment lifecycle
+
+Run `"$bin/desktop-smoke" lifecycle "$clip" voice.wav` in one process.
+Set `GPUI_AV_CYCLES=100` for the longer Linux check. By default each of ten cycles opens a missing file, then video and standalone audio.
+The host rotates between closing during seek, closing immediately after
+play and dropping the last handle during seek. Retained handles must stay
+closed, failures must keep their error and every weak handle must expire.
+Linux also checks for remaining descriptors to the two media files and
+prints process memory, file descriptor and thread counts. These short
+runs catch retained players and files. They cannot establish a long-term
+memory ceiling or audible silence.
+
+## Asynchronous track selection
+
+GStreamer 1.28 commits input changes on a streaming thread. A host should
+observe the selected track in later player updates. Reading the index
+immediately after requesting a switch can still return the previous one.
+The Linux test checks the confirmed index and the cue itself. For local
+text switches gpui-av flushes before requesting a new input on 1.28 and
+later, keeping the original order for synchronous selectors.
+
+This adaptation follows the behavior of GStreamer 1.28.2
+[input-selector](https://github.com/GStreamer/gstreamer/blob/1.28.2/subprojects/gstreamer/plugins/elements/gstinputselector.c#L1520-L1678)
+by Julien Moutte, Ronald S. Bultje, Jan Schmidt, Wim Taymans, Andy Wingo,
+Nokia Corporation, Sebastian Dröge and contributors, and
+[playbin](https://github.com/GStreamer/gstreamer/blob/1.28.2/subprojects/gst-plugins-base/gst/playback/gstplaybin2.c#L3124-L3188)
+by Wim Taymans, Sebastian Dröge, Collabora Ltd. and contributors.
+The [property watch API](https://gstreamer.freedesktop.org/documentation/gstreamer/gstelement.html#gst_element_add_property_notify_watch)
+delivers confirmations over the existing bus. Both upstream source headers
+specify LGPL-2.0-or-later. The Rust implementation uses the installed
+library through its public API. No GStreamer source is included.

@@ -1,0 +1,67 @@
+diff --git a/crates/gpui-av-gstreamer/src/session.rs b/crates/gpui-av-gstreamer/src/session.rs
+index 3aaaaa3..1eab741 100644
+--- a/crates/gpui-av-gstreamer/src/session.rs
++++ b/crates/gpui-av-gstreamer/src/session.rs
+@@ -121,0 +122,4 @@ struct Inner {
++    // Closing this sender re-arms the video deadline after a local command,
++    // even if the command already consumed every state message on the bus.
++    #[cfg(target_os = "linux")]
++    paused_wait: Option<async_channel::Sender<()>>,
+@@ -183,0 +188,2 @@ impl GstSession {
++            #[cfg(target_os = "linux")]
++            paused_wait: None,
+@@ -231,7 +237,20 @@ impl GstSession {
+-                        // Keep transition checks and video deadlines. Local
+-                        // audio has no captions, header checks or picture EOS.
+-                        // The bus reports state, errors, seeks and track EOS.
+-                        let delay = match inner.try_borrow() {
+-                            Ok(i) if i.loaded && !i.buffering && i.seeking.is_none() => {
+-                                (!i.pipeline.local_audio_only())
+-                                    .then_some(Duration::from_millis(250))
++                        let mut command = None;
++                        let delay = match inner.try_borrow_mut() {
++                            Ok(mut i) if i.loaded && !i.buffering && i.seeking.is_none() => {
++                                if i.pipeline.local_audio_only() {
++                                    None
++                                } else if i.pipeline.local
++                                    && i.current == ffi::GST_STATE_PAUSED
++                                    && !i.wants_play
++                                    && !i.text_on
++                                    && i.pending_seek.is_none()
++                                {
++                                    // A stationary local picture has no advancing
++                                    // video deadline, network check or timed text.
++                                    let (tx, rx) = async_channel::bounded(1);
++                                    i.paused_wait = Some(tx);
++                                    command = Some(rx);
++                                    None
++                                } else {
++                                    Some(Duration::from_millis(250))
++                                }
+@@ -248,0 +268,6 @@ impl GstSession {
++                        } else if let Some(command) = command {
++                            futures_lite::future::or(signal.readable(), async {
++                                let _ = command.recv().await;
++                                Ok(())
++                            })
++                            .await
+@@ -285,0 +311,2 @@ impl Inner {
++        #[cfg(target_os = "linux")]
++        self.paused_wait.take();
+@@ -442,0 +470,2 @@ impl Inner {
++        #[cfg(target_os = "linux")]
++        self.paused_wait.take();
+@@ -549,0 +579,2 @@ impl Inner {
++        #[cfg(target_os = "linux")]
++        self.paused_wait.take();
+@@ -1182,0 +1214,7 @@ mod tests {
++        // With a working bus watcher, a settled local pause can wait
++        // without a timer. Resume must cancel that wait synchronously,
++        // including when play() itself drains the state messages.
++        #[cfg(target_os = "linux")]
++        if inner.borrow().pipeline.bus_signal().is_some() {
++            await_player(&player, cx, |_| inner.borrow().paused_wait.is_some());
++        }
+@@ -1183,0 +1222,2 @@ mod tests {
++        #[cfg(target_os = "linux")]
++        assert!(inner.borrow().paused_wait.is_none());
