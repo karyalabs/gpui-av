@@ -8,6 +8,12 @@ import probe
 
 
 class ProbeTest(TestCase):
+    def test_disconnect(self):
+        stream = mock.Mock()
+        stream.readline.return_value = b""
+        with self.assertRaisesRegex(ConnectionError, "closed IPC"):
+            probe.compare.Ipc(stream).get("time-pos")
+
     def run_probe(self, sample):
         output = io.StringIO()
         with mock.patch.object(probe.compare, "CLIP") as clip, \

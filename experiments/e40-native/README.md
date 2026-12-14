@@ -20,6 +20,11 @@ python -m unittest discover experiments/e40-native
 python experiments/e40-native/probe.py
 ```
 
+The hosted workflow collects diagnostic data. It marks exit code 3
+(incomplete attempts) with a warning and stores the raw records. A green
+collection job alone does not establish playback. Inspect every row.
+macOS requests mpv gpu after gpu-next closed IPC on a virtual display.
+
 The hosted probe uses `--ao null` for mpv. GPUI requests muted native
 output. A successful clock does not prove sound delivery. Check physical
 pixel size, display scaling, actual decoder, GPU and sound route before

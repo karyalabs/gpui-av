@@ -48,4 +48,5 @@ if __name__ == "__main__":
     parser.add_argument("--hwdec", default="auto-safe")
     failures = probe(parser.parse_args())
     if failures:
-        sys.exit(f"Incomplete probe: {failures}")
+        print(f"Incomplete probe: {failures}", file=sys.stderr)
+        sys.exit(3)
