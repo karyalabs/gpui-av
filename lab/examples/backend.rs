@@ -38,6 +38,7 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
     let started = Instant::now();
     let player =
         cx.new(|cx| VideoPlayer::new(if audio { source.audio_only() } else { source }, cx));
+    let created = started.elapsed();
     let playing = Rc::new(Cell::new(None));
     let seeked = Rc::new(Cell::new(None));
     let events = cx.subscribe(&player, {
@@ -61,29 +62,49 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
         }
         p.play();
     });
+    let play_returned = started.elapsed();
     cx.spawn(async move |cx| {
         let wait = |ms| Duration::from_millis(ms);
+        let mut startup = None;
         if audio && std::env::args().nth(2).as_deref() == Some("--probe-audio") {
+            let first_poll = started.elapsed();
+            let mut last = first_poll;
+            let mut longest = Duration::ZERO;
+            let mut polls = 0;
             // Initializing a fallback can block while the system builds
             // its plugin registry. Never count this as active playback.
             loop {
+                let now = started.elapsed();
+                longest = longest.max(now - last);
+                last = now;
+                polls += 1;
                 let (backend, state) =
                     player.read_with(cx, |p, _| (p.backend_name(), p.state().clone()));
                 let failure = match state {
-                    PlaybackState::Failed(error) => format!("{:?}", error.kind()),
-                    _ if started.elapsed() >= wait(20000) => "StartupTimeout".to_string(),
-                    PlaybackState::Playing if playing.get().is_some() => break,
+                    PlaybackState::Failed(error) => Some(format!("{:?}", error.kind())),
+                    _ if started.elapsed() >= wait(20000) => Some("StartupTimeout".to_string()),
+                    PlaybackState::Playing if playing.get().is_some() => None,
                     _ => {
                         cx.background_executor().timer(wait(20)).await;
                         continue;
                     }
                 };
+                startup = Some(json!({
+                    "created_us": created.as_micros(),
+                    "play_returned_us": play_returned.as_micros(),
+                    "first_poll_us": first_poll.as_micros(),
+                    "max_poll_gap_us": longest.as_micros(),
+                    "polls": polls,
+                    "observed_us": now.as_micros(),
+                }));
+                let Some(failure) = failure else { break };
                 println!(
                     "{}",
                     json!({
                         "backend": backend,
                         "audio": true,
                         "open_failure": failure,
+                        "startup": startup,
                         "elapsed_ms": started.elapsed().as_millis(),
                     })
                 );
@@ -164,6 +185,9 @@ fn measure(path: std::ffi::OsString, audio: bool, cx: &mut App) {
             "seek_ms":latency.as_secs_f64()*1000.,
             "paused_cpu_percent": idle_cpu*100.
         });
+        if let Some(startup) = startup {
+            result["startup"] = startup;
+        }
         if captions || audio {
             result["paused_switches"] = json!(switches);
         }

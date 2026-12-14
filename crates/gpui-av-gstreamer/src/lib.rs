@@ -99,19 +99,26 @@ mod native {
             Self
         }
 
-        fn warm_up() {
-            static STARTED: std::sync::Once = std::sync::Once::new();
-            STARTED.call_once(|| {
+        fn warm_up() -> &'static async_channel::Receiver<()> {
+            // Closing the channel wakes every pending player, including
+            // players registered between the check and the first poll.
+            static LOADER: std::sync::OnceLock<async_channel::Receiver<()>> =
+                std::sync::OnceLock::new();
+            LOADER.get_or_init(|| {
+                let (done, waiting) = async_channel::bounded(1);
                 let spawned = std::thread::Builder::new()
                     .name("gstreamer-load".into())
-                    // Whether it loaded is for `open` to report.
-                    .spawn(|| ffi::api().is_ok());
+                    .spawn(move || {
+                        let _ = ffi::api();
+                        drop(done);
+                    });
                 if let Err(error) = spawned {
                     eprintln!(
                         "gpui-av-gstreamer: could not load GStreamer in the background: {error}"
                     );
                 }
-            });
+                waiting
+            })
         }
 
         /// Whether GStreamer 1.x is installed and starts. Loads it on the
@@ -135,12 +142,27 @@ mod native {
             "image"
         }
 
+        fn prepare(&self, cx: &mut App) -> Option<gpui::Task<()>> {
+            let waiting = Self::warm_up();
+            (!waiting.is_closed()).then(|| {
+                cx.spawn(async move |_| {
+                    let _ = waiting.recv().await;
+                })
+            })
+        }
+
         fn open(
             &self,
             source: Source,
             events: EventSink,
             cx: &mut App,
         ) -> Result<Box<dyn Session>, Error> {
+            // Direct users can bypass gpui-av-platform's fallback chain.
+            // Reuse its delayed open and command replay only on a cold start.
+            if !Self::warm_up().is_closed() {
+                let backend: std::rc::Rc<dyn Backend> = std::rc::Rc::new(*self);
+                return gpui_av::Fallback::new([backend]).open(source, events, cx);
+            }
             let api = ffi::api().map_err(|error| Error::new(ErrorKind::Unsupported, error))?;
             let uri = match source.location() {
                 Location::File(path) => file_uri(api, path)?,
