@@ -21,7 +21,6 @@ gpui-av-remux.workspace = true
 gpui.workspace = true
 async-channel.workspace = true
 image.workspace = true
-smallvec.workspace = true
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi_Common",

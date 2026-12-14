@@ -16,7 +16,6 @@ gpui-av.workspace = true
 gpui.workspace = true
 gpui-platform.workspace = true
 image.workspace = true
-smallvec.workspace = true
 web-time.workspace = true
 serde.workspace = true
 serde_json.workspace = true
