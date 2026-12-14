@@ -305,3 +305,25 @@ fn buffering_before_the_media_is_ready_still_lets_it_pass_on(cx: &mut TestAppCon
         assert_eq!(player.backend_name(), "second");
     });
 }
+
+#[gpui::test]
+fn close_during_fallback_prevents_late_retry(cx: &mut TestAppContext) {
+    let (first, first_log) = backend("first", None);
+    let (second, second_log) = backend("second", None);
+    let player = player(vec![first, second], cx);
+    let events = record_events(&player, cx);
+    let old = sink(&first_log);
+    player.update(cx, VideoPlayer::close);
+    old.fail(unsupported("late refusal"));
+    cx.run_until_parked();
+    assert_eq!(first_log.borrow().dropped, 1);
+    assert_eq!(second_log.borrow().opened, 0);
+    assert_eq!(
+        *events.borrow(),
+        [PlayerEvent::StateChanged(PlaybackState::Closed)]
+    );
+    player.read_with(cx, |p, _| {
+        assert_eq!(p.backend_name(), "first");
+        assert_eq!(p.presenter(), "image");
+    });
+}

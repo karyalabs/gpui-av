@@ -22,7 +22,10 @@ found mixed results, including more dropped frames in the repeat.
 ## Play attachments in a message list
 
 Use [AttachmentPlayer](crates/gpui-av-player/README.md#attachments) to open
-a video or voice note on click. Switching files pauses the previous one.
+a video or voice note on click. Switching files pauses the previous one
+by default. If the host caches old handles, use
+`AttachmentPlayer::default().release_on_close()` to release each
+previous session permanently on switch or dismissal.
 The example below uses the same movie for a video and an audio-only row.
 
 ```sh

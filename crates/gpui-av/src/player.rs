@@ -25,6 +25,8 @@ pub enum PlaybackState {
     Buffering,
     /// Played to the end (never reached while looping).
     Ended,
+    /// The session was explicitly released. Open a new player to play again.
+    Closed,
     /// Playback failed and will not continue.
     Failed(Error),
 }
@@ -84,7 +86,7 @@ pub struct VideoPlayer {
     audio_only: bool,
     backend_name: &'static str,
     presenter: &'static str,
-    /// The session's last stats, kept for after a failure drops it.
+    /// The session's last stats, kept after a failure or explicit close.
     final_stats: Stats,
     session: Option<Box<dyn Session>>,
     state: PlaybackState,
@@ -97,7 +99,7 @@ pub struct VideoPlayer {
     // The element owns the strong reference for exactly as long as it
     // shows a picture. A frame must not wake a hidden player or its controls.
     views: Vec<Weak<EntityId>>,
-    _events: Option<Task<()>>,
+    events: Option<Task<()>>,
 }
 
 impl VideoPlayer {
@@ -162,7 +164,7 @@ impl VideoPlayer {
             looping: false,
             subtitles: None,
             views: Vec::new(),
-            _events: Some(pump),
+            events: Some(pump),
         }
     }
 
@@ -195,13 +197,13 @@ impl VideoPlayer {
             looping: false,
             subtitles: None,
             views: Vec::new(),
-            _events: Some(announce),
+            events: Some(announce),
         }
     }
 
     fn handle_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
-        // A failed player stays failed, whatever a backend sends afterwards.
-        if matches!(self.state, PlaybackState::Failed(_)) {
+        // Ignore any queued callbacks from a terminal session.
+        if matches!(self.state, PlaybackState::Failed(_) | PlaybackState::Closed) {
             return;
         }
         match event {
@@ -226,7 +228,15 @@ impl VideoPlayer {
             }
             BackendEvent::State(state) => {
                 if self.state != state {
-                    if matches!(state, PlaybackState::Failed(_)) {
+                    if state == PlaybackState::Closed {
+                        self.subtitles = None;
+                        // A bare video element may have no player observer.
+                        // Repaint its owner to release the mounted frame.
+                        for view in self.views.drain(..).filter_map(|v| v.upgrade()) {
+                            App::notify(cx, *view);
+                        }
+                    }
+                    if matches!(state, PlaybackState::Failed(_) | PlaybackState::Closed) {
                         // Nothing more can play; stop the backend's work,
                         // keeping what it counted and who it was.
                         if let Some(session) = self.session.take() {
@@ -244,6 +254,19 @@ impl VideoPlayer {
                 cx.emit(PlayerEvent::Seeked(position));
                 cx.notify();
             }
+        }
+    }
+
+    /// Release the session even if the host still holds the player entity.
+    ///
+    /// This is permanent for all handles. Use [`Self::pause`] to resume later.
+    /// Closing preserves media metadata and final statistics, clears sidecar
+    /// captions and emits [`PlaybackState::Closed`] once. Failed players retain
+    /// their error. Dropping the last handle still releases a player normally.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.session.is_some() {
+            self.events = None;
+            self.handle_event(BackendEvent::State(PlaybackState::Closed), cx);
         }
     }
 
@@ -329,6 +352,9 @@ impl VideoPlayer {
     /// Either way, this is the way to show a subtitle file on every
     /// backend.
     pub fn set_subtitles(&mut self, subtitles: Option<Subtitles>, cx: &mut Context<Self>) {
+        if self.state == PlaybackState::Closed {
+            return;
+        }
         if let Some(session) = &mut self.session {
             session.set_subtitles(subtitles.as_ref());
         }
@@ -360,7 +386,7 @@ impl VideoPlayer {
     }
 
     /// The current position. Zero before the media has loaded and after a
-    /// failure.
+    /// failure or explicit close.
     pub fn position(&self) -> Duration {
         self.session
             .as_ref()
@@ -378,7 +404,7 @@ impl VideoPlayer {
 
     /// How well the picture keeps up: frames presented and dropped, as the
     /// backend counts them. All zero when the backend cannot tell. After a
-    /// failure, the counts as they stood when playback failed.
+    /// failure or explicit close, the last counts reported by the session.
     pub fn stats(&self) -> Stats {
         self.session
             .as_ref()

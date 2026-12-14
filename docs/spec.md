@@ -83,7 +83,12 @@ Work in this order. Close an item with linked measurements or tests.
    vs the default player at 40.58% and 170.80 MiB. File-backed pages
    accounted for about 41 MiB of the 83 MiB proportional gap. Profile
    graphics and plugin initialization and the incremental cost of
-   another session separately. Continue measuring presentation.
+   another session separately. [E21](../experiments/e21-residency/)
+   measured 79.26 MiB additional proportional memory at window creation,
+   4.80 MiB at backend registration and 63.31 MiB at first video playback.
+   Explicit close reduced second playback PSS from 177.91 to 168.56 MiB
+   while previous handles remained live. Measure synchronous teardown
+   delays on slower hardware. Continue measuring presentation.
    [E10](../experiments/e10-texture-reuse/README.md) keeps the experimental
    patch optional. Propose a minimal upstream GPUI change if it wins.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
@@ -308,17 +313,25 @@ player.update(cx, |p, _| p.play());
 video(&player).object_fit(ObjectFit::Contain).size_full()
 
 // State and events
-enum PlaybackState { Loading, Ready, Playing, Paused, Buffering, Ended, Failed(Error) }
+enum PlaybackState { Loading, Ready, Playing, Paused, Buffering, Ended, Closed, Failed(Error) }
 cx.subscribe(&player, |this, player, event: &PlayerEvent, cx| { /* ... */ });
 ```
 
-Commands: `play`, `pause`, `seek(Duration)`, `set_volume(f32)`, `set_muted`,
+Commands: `play`, `pause`, `close`, `seek(Duration)`, `set_volume(f32)`, `set_muted`,
 `set_looping`. Queries: `position`, `duration`, `natural_size`, `state`,
 `info`, `buffered`. Events: `StateChanged`,
 `InfoChanged`, `Seeked`. Controls live in the separate, optional
 `gpui-av-player` crate while the component is tried in GPUI apps ahead
 of the planned gpuicn integration. The media crate stays independent
 of the controls.
+
+`VideoPlayer::close` releases an active or loading session for every
+handle and reports `Closed` once. Stale callbacks cannot restart or
+replace a closed session. Preserve the final stats and metadata, release
+sidecar captions and let mounted views clear on repaint. A failed player
+keeps its error. Use pause for resuming. `AttachmentPlayer` preserves
+pause-on-switch by default and offers `release_on_close()` when a host
+retains handles across switches.
 
 ### 4.2 How the crates fit (as built)
 
@@ -801,6 +814,7 @@ question; when it is done, the answer is folded into this spec.
 | E18 | What does repainting an unchanged picture cost? | [Composition measurements and shader experiment](../experiments/e18-composition/). |
 | E19 | Should verified opaque images skip blending? | [Pixel parity fixture and two paired series](../experiments/e19-opaque/). Keep the optional patch in the lab. |
 | E20 | How much resident memory is private or file-backed? | [Linux memory, queue and mpv comparisons](../experiments/e20-memory/). Shorter decoded queue remains optional. |
+| E21 | How much does a second player cost in one host? | [Retained video and audio handles](../experiments/e21-residency/). |
 | L0 | Build `gpui-av-lab`, the playground and benchmark app (section 5.1) | Interactive mode and `--bench` play the tier A corpus from local and HTTP sources. **Done for tier A 2026-11-13**, natively and in a browser |
 
 Order: E0 and E6 first (cheap, and they can cancel work), then E1 and E3
