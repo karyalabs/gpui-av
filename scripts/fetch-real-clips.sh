@@ -69,7 +69,11 @@ if $SAMPLE; then
     candidate="$file.part"
     curl -fL --retry 3 -o "$candidate" "$url"
   fi
-  echo "$expected  $candidate" | shasum -a 256 -c -
+  if command -v sha256sum >/dev/null; then
+    echo "$expected  $candidate" | sha256sum -c -
+  else
+    echo "$expected  $candidate" | shasum -a 256 -c -
+  fi
   if [[ "$candidate" != "$file" ]]; then
     mv "$candidate" "$file"
   fi
