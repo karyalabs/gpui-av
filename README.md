@@ -60,6 +60,15 @@ scripts/fetch-real-clips.sh --sample
 cargo run -p gpui-av-player --example player -- "clips/real/Big Buck Bunny.mp4"
 ```
 
+For one local video in a standard Linux build, use
+`Source::file(path).prefer_low_memory()` or pass `--low-memory` after
+the path in the example. GStreamer can shorten decoded read-ahead for
+small H.264 MP4s or limit decoder workers for small H.264 MKVs. This
+leaves network buffering, audio-only sources and color conversion alone.
+[E58](experiments/e58-queue/) measured a median paired saving of
+1.56 MiB for MP4 with controls and sound. CPU rose in five of eight
+pairs. Other backends can ignore the preference.
+
 Two experimental Cargo features on `gpui-av-player` and
 `gpui-av-platform` can reduce memory use on stock GPUI. Cargo features
 apply across the build. Neither requires a GPUI patch or overlay.
