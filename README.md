@@ -7,7 +7,8 @@ Linux, and the browser on the web.
 A Karya Labs community project; not part of or endorsed by Zed.
 
 **Preparing 0.1.0 for Linux, macOS and Windows.** Matty is the first
-consumer. See the [release checklist](docs/spec.md) and [desktop checks](docs/desktop-release.md). The crates are
+consumer. See the [release checklist](docs/spec.md), [candidate notes](CHANGELOG.md)
+and [desktop checks](docs/desktop-release.md). The crates are
 unpublished. Renderer experiments are [on hold](docs/research.md).
 
 ## Add playback to an existing GPUI app
@@ -44,6 +45,32 @@ Subscribe to `PlayerEvent::StateChanged` for errors and completion.
 See the runnable [video](crates/gpui-av-platform/examples/play.rs) and
 [windowless audio](crates/gpui-av-platform/examples/listen.rs) examples.
 The following controls are optional.
+
+## Desktop prerequisites
+
+Build with the [GPUI platform dependencies](https://www.gpui.rs/) for your OS.
+No GPUI patch, overlay or bundled codec is required for the desktop examples.
+
+| System | Runtime |
+| --- | --- |
+| Linux | GStreamer 1.x with the plugins for your files. Authenticated HTTP(S) also requires libsoup 3. |
+| macOS | AVFoundation. Install GStreamer separately for additional codec support. |
+| Windows | Media Foundation and a working audio output. Windows N editions may need the Media Feature Pack. GStreamer is an optional fallback. |
+
+For the Linux playback checks on Ubuntu or Debian, install the runtime
+packages below. The checks also use FFmpeg to prepare local fixtures.
+
+```sh
+sudo apt-get install gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad gstreamer1.0-libav libsoup-3.0-0 ffmpeg
+```
+
+Use `Source::file(path)` after downloading an attachment, as Matty does.
+For streaming, pass a URL to `Source::url` and set request headers with
+`.header("Authorization", value)`. Keep tokens out of logs. See the
+[network checks](docs/desktop-release.md#network-sources) for limitations.
+Handle [errors](crates/gpui-av/src/error.rs) by kind. Create a fresh
+player after replacing a failed source or refreshing credentials.
 
 ## Play attachments in a message list
 
@@ -176,8 +203,8 @@ cargo run -p gpui-av-platform --example play -- film.mkv
 ```
 
 `gpui-av-platform` uses AVFoundation on macOS, Media Foundation on Windows,
-GStreamer on Linux and the browser on the web, each falling back to
-GStreamer (where installed) for media the first will not play. Matroska
+GStreamer on Linux and the browser on the web. On macOS and Windows,
+GStreamer can provide a desktop fallback. Matroska
 and WebM, which AVFoundation and some browsers do not open, are remuxed to
 MP4 as they play (`gpui-av-remux`, nothing is decoded) so the platform's
 own decoders still play them. Each backend is a cargo feature. To choose your own order, or add a backend of your own,
@@ -226,7 +253,7 @@ Part of [Karya Labs](https://github.com/karyalabs), alongside
   GPUI element, on top of the canvas).
 - `crates/gpui-av-gstreamer`: the Linux backend (GStreamer, loaded at run
   time). It also builds for macOS and Windows, where it is used if
-  GStreamer is installed; it has not been played there yet.
+  GStreamer is installed. Hosted Windows CI exercises standalone WAV fallback.
 - `crates/gpui-av-mediafoundation`: the Windows backend (Media
   Foundation's media engine).
 - `crates/gpui-av-platform`: picks the platform's backends in one call;
