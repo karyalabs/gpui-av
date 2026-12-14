@@ -7,8 +7,8 @@ import subprocess
 import time
 
 
-def capture(binary):
-    with subprocess.Popen([binary.resolve()], stderr=subprocess.PIPE) as app:
+def capture(binary, *args):
+    with subprocess.Popen([binary.resolve(), *args], stderr=subprocess.PIPE) as app:
         try:
             time.sleep(2)
             tree = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)

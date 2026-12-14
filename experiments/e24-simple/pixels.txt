@@ -1,0 +1,2 @@
+grayscale False RGB SHA-256 83d5af2f2465632a6177d55b46ab6771efcd575b55be907fdb12568371d447ee plain batches 4 regular batches 2
+grayscale True RGB SHA-256 825766989db6f9e561ab96d172634ce65a80bb323da0968a5e1031de9814fe38 plain batches 3 regular batches 3

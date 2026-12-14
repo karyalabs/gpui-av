@@ -52,6 +52,19 @@ private and proportional memory during playback and after stopping.
 Requires access to smaps_rollup for the lab process and mpv child.
 See [E20](../e20-memory/) for definitions, limits and reference data.
 
+On Linux add `--threads` for an eight-second CPU breakdown by thread
+name. The optional collector reads task statistics at two endpoints
+from outside the player. It starts four seconds after launching the
+GPUI lab and one second into mpv's measurement. Check startup times
+before treating this as steady playback. Each tick is about 0.125
+percentage points at 100 Hz. The profile only includes threads present
+at both endpoints with unchanged ID and start time. `new` and
+`departed` count observed changes. Short-lived threads can disappear
+between reads. Linux truncates names and unrelated work may share a
+name. `[main]` is the process leader, and `[renamed]` groups threads
+that changed names. Use process CPU for the ten-second comparison.
+See [E24](../e24-simple/) for the instrumentation and results.
+
 Use the .exe paths on Windows. The runner uses Unix sockets on Linux
 and macOS and a private named pipe on Windows. Confirm the measured
 window dimensions, actual audio route, hardware decoder and presenter
