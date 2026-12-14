@@ -58,8 +58,9 @@ native transport and Matty validation. The eight library manifests now use
 [Matty #1996](https://github.com/karyalabs/matty/pull/1996) cover gate 2.
 The [Linux consumer checks](desktop-release.md#consumer-evidence) passed
 on the preview branch. Review and merge into Matty remain separate.
-Only the disposable Mattermost test used a real server. Device output
-belongs to gate 3.
+The [seeded Mattermost check](desktop-release.md#attachment-access-after-logout)
+verified session revocation and local playback on Linux. The Mac used
+a mock endpoint and separate UI fixtures. Device output belongs to gate 3.
 
 #### Latest desktop verification
 
@@ -82,7 +83,7 @@ at the player boundary. It does not require a native network operation to
 stop immediately. Linux additionally tested stalled headers and body reads.
 Live and adaptive stream switching remain unverified.
 
-Gate 6 covers the packaged host above, the [Matty pin](https://github.com/karyalabs/matty/blob/129364e70cc8c75f906eef3e531c0184ce26a161/docs/PINS.md#desktop-attachment-playback-check),
+Gate 6 covers the packaged host above, the [Matty pin](https://github.com/karyalabs/matty/blob/5510f673d9de7021d0e1981a6c725eebf48b9a69/docs/PINS.md#desktop-attachment-playback-check),
 [offline steps](desktop-release.md#build-a-consumer-from-the-packages),
 [system requirements](../README.md#desktop-prerequisites), version and
 license checks, CI and [candidate release notes](../CHANGELOG.md).
@@ -107,10 +108,15 @@ The [follow-up](desktop-release.md#macos-retest-at-bcecad5) captured all
 14 cue pairs, picture 32–55 ms after sound. Matty's main-thread harness
 passed authenticated mock downloads, playback, switching and teardown.
 The disposable UI stopped audio on dismissal, channel change and
-sign-out. Physical sound and lip sync, longer stability runs, a seeded
-server and remaining [device checks](desktop-release.md#device-checks)
-still need verification. Windows CI used the GStreamer WAV fallback. Keep the
-mixed-rate GStreamer 1.26 audio issue open until the fix lands.
+sign-out. The [Linux lifecycle run](desktop-release.md#extended-linux-lifecycle-check)
+released 3,000 players over 1,000 cycles of failure, recovery and
+teardown. Neither media file remained open at shutdown.
+
+Still open for gates 3 and 5 are physical sound and lip sync, native
+Windows audio, longer macOS and Windows lifecycle runs and the remaining
+[device checks](desktop-release.md#device-checks). Windows CI used the
+GStreamer WAV fallback. Keep the [mixed-rate GStreamer 1.26 issue](https://github.com/karyalabs/gpui-av/pull/89)
+open until the fix lands.
 
 The [Linux sound server check](desktop-release.md#linux-sound-server-check)
 measured 2896.5 RMS at full volume and 1448.2 at half on a 16-bit
