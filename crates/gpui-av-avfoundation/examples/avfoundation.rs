@@ -1,8 +1,8 @@
 //! Plays a file or URL in a window and logs what happens.
 //!
 //! ```sh
-//! cargo run --release -p gpui-av-avfoundation --example play -- clips/h264-1920x1080-60fps.mp4
-//! cargo run --release -p gpui-av-avfoundation --example play -- \
+//! cargo run --release -p gpui-av-avfoundation --example avfoundation -- clips/h264-1920x1080-60fps.mp4
+//! cargo run --release -p gpui-av-avfoundation --example avfoundation -- \
 //!     --header "Authorization: Bearer token" --quit-after 30 http://127.0.0.1:8000/clip.mp4
 //! ```
 //!

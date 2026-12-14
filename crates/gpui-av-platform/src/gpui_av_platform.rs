@@ -1,11 +1,19 @@
 //! The right gpui-av backends for each platform, in one call.
 //!
-//! ```ignore
-//! // Once, at startup.
-//! gpui_av_platform::init(cx);
-//! // From then on.
-//! let player = cx.new(|cx| VideoPlayer::new(Source::file(path), cx));
+//! This crate re-exports the core playback API. No controls dependency is needed.
+//!
+//! ```no_run
+//! use gpui_av_platform::{Source, media_player, audio_player};
+//! # fn example(cx: &mut gpui::App, path: &std::path::Path, voice: bool) {
+//! let source = Source::file(path);
+//! let player = if voice { audio_player(source, cx) } else { media_player(source, cx) };
+//! player.update(cx, |p, _| p.play());
+//! // Keep the entity until playback should stop.
+//! # }
 //! ```
+//!
+//! Both helpers respect the backend registered by the host. Without one,
+//! they construct the platform fallback for this player only.
 //!
 //! [`init`] sets a [`Fallback`] over [`backends`] as gpui-av's default
 //! backend, so media the first backend refuses as unsupported is tried on
@@ -32,8 +40,21 @@
 
 use std::rc::Rc;
 
-use gpui::App;
-use gpui_av::{Backend, Fallback};
+use gpui::{App, AppContext, Entity};
+pub use gpui_av::*;
+
+/// Open media using the host's configured backend or the platform defaults.
+/// Keep the returned entity alive and call play when ready.
+pub fn media_player(source: Source, cx: &mut App) -> Entity<VideoPlayer> {
+    let backend = default_backend(cx).unwrap_or_else(|| Rc::new(backend()));
+    cx.new(|cx| VideoPlayer::with_backend(source, backend, cx))
+}
+
+/// Open an audio session without creating any view or video element.
+/// The shared transport supports seek, volume, mute, looping and observation.
+pub fn audio_player(source: Source, cx: &mut App) -> Entity<VideoPlayer> {
+    media_player(source.audio_only(), cx)
+}
 
 /// This platform's backends, the first choice first. Empty when every
 /// backend that runs here is turned off.

@@ -11,7 +11,7 @@ use gpui::{
     App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Render, Styled, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
-use gpui_av::{ObjectFit, PlaybackState, Source, VideoPlayer, video};
+use gpui_av_platform::{ObjectFit, PlaybackState, Source, VideoPlayer, media_player, video};
 
 struct Player {
     player: Entity<VideoPlayer>,
@@ -54,8 +54,6 @@ fn main() {
         std::process::exit(2);
     };
     gpui_platform::application().run(move |cx: &mut App| {
-        // Once, at startup: this platform's backends, tried in order.
-        gpui_av_platform::init(cx);
         let source = if target.starts_with("http://") || target.starts_with("https://") {
             Source::url(target)
         } else {
@@ -68,7 +66,7 @@ fn main() {
                 ..WindowOptions::default()
             },
             move |_, cx| {
-                let player = cx.new(|cx| VideoPlayer::new(source, cx));
+                let player = media_player(source, cx);
                 player.update(cx, |player, _| player.play());
                 // Redraw when the player's state changes.
                 cx.new(|cx| {

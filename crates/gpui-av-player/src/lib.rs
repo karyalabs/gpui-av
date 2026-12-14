@@ -31,19 +31,7 @@ use gpui::{
 pub use gpui_av::{PlaybackState, Source, VideoPlayer};
 use gpui_av::{TrackKind, captions, video};
 
-/// Open media using the host's configured backend or the platform defaults.
-/// Keep the returned entity alive and call play when ready.
-pub fn media_player(source: Source, cx: &mut App) -> Entity<VideoPlayer> {
-    let backend =
-        gpui_av::default_backend(cx).unwrap_or_else(|| Rc::new(gpui_av_platform::backend()));
-    cx.new(|cx| VideoPlayer::with_backend(source, backend, cx))
-}
-
-/// Open an audio session without creating any view or video element.
-/// The shared transport supports seek, volume, mute, looping and observation.
-pub fn audio_player(source: Source, cx: &mut App) -> Entity<VideoPlayer> {
-    media_player(source.audio_only(), cx)
-}
+pub use gpui_av_platform::{audio_player, media_player};
 
 /// A player that fills its parent and keeps controls below the picture.
 ///

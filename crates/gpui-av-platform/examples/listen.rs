@@ -1,7 +1,7 @@
 //! Play a local file to completion with no window, video output or polling.
 //! cargo run -p gpui-av-platform --example listen -- song.wav
-use gpui::{App, AppContext};
-use gpui_av::{PlaybackState, PlayerEvent, Source, VideoPlayer};
+use gpui::App;
+use gpui_av_platform::{PlaybackState, PlayerEvent, Source, audio_player};
 use std::{cell::Cell, process::ExitCode, rc::Rc};
 
 fn main() -> ExitCode {
@@ -12,9 +12,7 @@ fn main() -> ExitCode {
     let finished = Rc::new(Cell::new(false));
     let success = finished.clone();
     gpui_platform::headless().run(move |cx: &mut App| {
-        gpui_av_platform::init(cx);
-        let source = Source::file(path).audio_only();
-        let player = cx.new(|cx| VideoPlayer::new(source, cx));
+        let player = audio_player(Source::file(path), cx);
 
         // With no view to own the player, keep it alive until a terminal event.
         let mut owner = Some(player.clone());
