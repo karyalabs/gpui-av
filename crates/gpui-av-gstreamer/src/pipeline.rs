@@ -174,6 +174,15 @@ impl Drop for Message<'_> {
     }
 }
 
+/// Each stage reports its own cumulative count since the last flush.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VideoStage {
+    Decoder,
+    Flip,
+    Convert,
+    Sink,
+}
+
 /// What a bus message means to the session.
 pub(crate) enum Event {
     Eos,
@@ -192,8 +201,7 @@ pub(crate) enum Event {
         name: String,
         essential: bool,
     },
-    /// The video sink's count of frames dropped for being late.
-    SinkDropped(u64),
+    VideoDropped(VideoStage, u64),
     Other,
 }
 
@@ -981,7 +989,7 @@ impl Pipeline {
                 ffi::GST_MESSAGE_ASYNC_DONE if source == self.playbin => Event::AsyncDone,
                 ffi::GST_MESSAGE_DURATION_CHANGED => Event::DurationChanged,
                 ffi::GST_MESSAGE_CLOCK_LOST => Event::ClockLost,
-                ffi::GST_MESSAGE_QOS if self.sink.as_ref().is_some_and(|s| source == s.0) => {
+                ffi::GST_MESSAGE_QOS if !source.is_null() && self.sink.is_some() => {
                     let (mut format, mut processed, mut dropped) = (0, 0u64, 0u64);
                     (gst.gst_message_parse_qos_stats)(
                         raw,
@@ -989,10 +997,33 @@ impl Pipeline {
                         &mut processed,
                         &mut dropped,
                     );
-                    if dropped == u64::MAX {
-                        Event::Other
+                    if format != ffi::GST_FORMAT_BUFFERS || matches!(dropped, 0 | u64::MAX) {
+                        return Event::Other;
+                    }
+                    if self.sink.as_ref().is_some_and(|s| source == s.0) {
+                        return Event::VideoDropped(VideoStage::Sink, dropped);
+                    }
+
+                    // Never charge an inactive video track to playback. Only
+                    // attribute upstream losses when one stream is known.
+                    // The message owns its source, which need not be an element.
+                    let is_a = |name: &std::ffi::CStr| {
+                        let ty = (api.gobject.g_type_from_name)(name.as_ptr());
+                        ty != 0 && (api.gobject.g_type_check_instance_is_a)(source, ty) != 0
+                    };
+                    let stage = if is_a(c"GstVideoDecoder") {
+                        VideoStage::Decoder
+                    } else if is_a(c"GstVideoFlip") {
+                        VideoStage::Flip
+                    } else if is_a(c"GstVideoConvert") {
+                        VideoStage::Convert
                     } else {
-                        Event::SinkDropped(dropped)
+                        return Event::Other;
+                    };
+                    if self.video_streams() == 1 {
+                        Event::VideoDropped(stage, dropped)
+                    } else {
+                        Event::Other
                     }
                 }
                 ffi::GST_MESSAGE_ELEMENT => {

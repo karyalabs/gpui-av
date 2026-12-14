@@ -1,0 +1,17 @@
+--- a/crates/gpui-av-gstreamer/src/pipeline.rs
++++ b/crates/gpui-av-gstreamer/src/pipeline.rs
+@@ -944,6 +944,14 @@
+         unsafe {
+             let kind = (*raw).type_;
+             let source = (*raw).src;
++            if kind == ffi::GST_MESSAGE_QOS && !source.is_null() {
++                let (mut format, mut processed, mut dropped) = (0, 0u64, 0u64);
++                (gst.gst_message_parse_qos_stats)(raw, &mut format, &mut processed, &mut dropped);
++                eprintln!(
++                    "QOS {:?} format={format} processed={processed} dropped={dropped}",
++                    ffi::string((api.gobject.g_type_name_from_instance)(source))
++                );
++            }
+             match kind {
+                 ffi::GST_MESSAGE_EOS => Event::Eos,
+                 ffi::GST_MESSAGE_ERROR => {

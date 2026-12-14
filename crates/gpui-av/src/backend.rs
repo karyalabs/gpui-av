@@ -280,8 +280,10 @@ pub struct Stats {
     /// available. This is the backend timestamp, which may have a different
     /// origin from the media clock. It does not measure physical scanout.
     pub last_frame_pts: Option<Duration>,
-    /// Missed frames, including reported sink lateness, failed copies and
-    /// frames replaced before painting. Coverage depends on the backend.
+    /// Missed frames reported by the backend. GStreamer includes sink
+    /// lateness, failed copies, replacements before paint and selected
+    /// upstream video QoS reports for single-video streams. Some losses
+    /// can go unreported. This is not a physical display counter.
     pub frames_dropped: u64,
     /// Samples superseded while no picture was mounted. Excluded from
     /// `frames_dropped`. Zero for backends that do not track this.
