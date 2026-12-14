@@ -529,17 +529,35 @@ impl MfSession {
             let reading = cx.background_spawn(async move {
                 let file = std::fs::File::open(&path)?;
                 let mut reader = std::io::BufReader::new(file);
+                // Media Foundation can jump straight to the declared duration
+                // at a short read, even with most of the file missing.
+                if gpui_av_remux::mp4_media_truncated(&mut reader).unwrap_or(false) {
+                    return Ok(None);
+                }
                 let length = gpui_av_remux::fragmented_mp4_length(&mut reader)?;
                 let text = gpui_av_remux::mp4_text_tracks(&mut reader).unwrap_or_else(|error| {
                     log(&format!("reading the MP4's text tracks failed: {error}"));
                     Vec::new()
                 });
-                std::io::Result::Ok((length, text))
+                std::io::Result::Ok(Some((length, text)))
             });
             let weak = Rc::downgrade(&inner);
             cx.spawn(async move |_| {
                 let (length, text) = match reading.await {
-                    Ok(read) => read,
+                    Ok(Some(read)) => read,
+                    Ok(None) => {
+                        if let Some(inner) = weak.upgrade() {
+                            let mut inner = inner.borrow_mut();
+                            if !inner.failed {
+                                inner.failed = true;
+                                inner.sink.fail(Error::new(
+                                    ErrorKind::Decode,
+                                    "the MP4 media data extends beyond the end of the file",
+                                ));
+                            }
+                        }
+                        return;
+                    }
                     Err(error) => {
                         log(&format!("reading the fragments' length failed: {error}"));
                         (None, Vec::new())
