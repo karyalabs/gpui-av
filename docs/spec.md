@@ -41,6 +41,9 @@ Work in this order. Close an item with linked measurements or tests.
    software target than the 30% milestone. Do not compare across
    machines. Run the native video and audio references on real GPUs
    and sound devices before making a platform claim.
+   [E40](../experiments/e40-native/) probes audio and visible video
+   independently on each host. Require paired runs with matched audio
+   and display routes before ranking players.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and

@@ -34,7 +34,10 @@ class Ipc:
         self.stream.write((json.dumps(request) + "\n").encode())
         self.stream.flush()
         while True:
-            msg = json.loads(self.stream.readline())
+            line = self.stream.readline()
+            if not line:
+                raise ConnectionError(f"mpv closed IPC during {args[0]}")
+            msg = json.loads(line)
             if msg.get("event") == "playback-restart":
                 self.restarts += 1
             if msg.get("request_id") == self.serial:
