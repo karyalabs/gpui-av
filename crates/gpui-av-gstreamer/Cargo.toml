@@ -21,6 +21,7 @@ workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 gpui-av.workspace = true
+async-channel.workspace = true
 gpui-av-remux.workspace = true
 gpui.workspace = true
 image.workspace = true

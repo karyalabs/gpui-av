@@ -14,6 +14,8 @@ use gpui_av::{
 #[derive(Default)]
 struct Log {
     opened: usize,
+    preparation: Option<async_channel::Receiver<()>>,
+    preparations: usize,
     commands: Vec<String>,
     sink: Option<EventSink>,
     dropped: usize,
@@ -32,6 +34,16 @@ impl Backend for Scripted {
 
     fn presenter(&self) -> &'static str {
         "image"
+    }
+
+    fn prepare(&self, cx: &mut App) -> Option<gpui::Task<()>> {
+        let mut log = self.log.borrow_mut();
+        let waiting = log.preparation.clone()?;
+        log.preparations += 1;
+        assert_eq!(log.preparations, 1, "repeated preparation");
+        Some(cx.spawn(async move |_| {
+            let _ = waiting.recv().await;
+        }))
     }
 
     fn open(&self, _: Source, events: EventSink, _: &mut App) -> Result<Box<dyn Session>, Error> {
@@ -375,4 +387,99 @@ fn device_loss_after_ready_does_not_restart_the_media(cx: &mut TestAppContext) {
     player.read_with(cx, |player, _| {
         assert_eq!(player.state(), &PlaybackState::Failed(failure))
     });
+}
+
+#[gpui::test]
+fn preparing_a_fallback_holds_only_the_latest_commands(cx: &mut TestAppContext) {
+    let (first, old) = backend("first", None);
+    let (next, log) = backend("second", None);
+    let (done, waiting) = async_channel::bounded(1);
+    log.borrow_mut().preparation = Some(waiting);
+    let player = player(vec![first, next], cx);
+    player.update(cx, |p, _| p.play());
+    sink(&old).fail(unsupported("switch"));
+    cx.run_until_parked();
+    assert_eq!(log.borrow().preparations, 1);
+    assert_eq!(log.borrow().opened, 0);
+    sink(&old).state(PlaybackState::Playing);
+    player.update(cx, |p, cx| {
+        p.set_muted(true, cx);
+        p.seek(Duration::from_secs(1));
+        p.seek(Duration::from_secs(2));
+        p.select_audio_track(1);
+        p.pause();
+    });
+    cx.run_until_parked();
+    player.read_with(cx, |p, _| assert_eq!(*p.state(), PlaybackState::Loading));
+    drop(done);
+    cx.run_until_parked();
+    assert_eq!(log.borrow().opened, 1);
+    assert_eq!(
+        log.borrow().commands,
+        ["muted true", "track Audio Some(1)", "seek 2000", "pause"]
+    );
+}
+
+#[gpui::test]
+fn close_during_preparation_skips_the_open(cx: &mut TestAppContext) {
+    let (backend, log) = backend("cold", None);
+    let (done, waiting) = async_channel::bounded(1);
+    log.borrow_mut().preparation = Some(waiting);
+    let player = player(vec![backend], cx);
+    cx.run_until_parked();
+    assert_eq!(log.borrow().opened, 0);
+    player.read_with(cx, |p, _| assert_eq!(p.backend_name(), "cold"));
+    player.update(cx, VideoPlayer::close);
+    cx.run_until_parked();
+    assert_eq!(done.receiver_count(), 1, "waiter was retained");
+    drop(done);
+    cx.run_until_parked();
+    assert_eq!(log.borrow().opened, 0);
+    player.read_with(cx, |p, _| assert_eq!(*p.state(), PlaybackState::Closed));
+}
+
+#[gpui::test]
+fn each_delayed_refusal_preserves_the_original_output_error(cx: &mut TestAppContext) {
+    let (first, a) = backend(
+        "first",
+        Some(Error::new(ErrorKind::OutputUnavailable, "busy")),
+    );
+    let (second, b) = backend("second", Some(unsupported("no plugin")));
+    let (done, waiting) = async_channel::bounded(1);
+    a.borrow_mut().preparation = Some(waiting.clone());
+    b.borrow_mut().preparation = Some(waiting);
+    let player = player(vec![first, second], cx);
+    drop(done);
+    cx.run_until_parked();
+    assert_eq!(a.borrow().opened, 1);
+    assert_eq!(b.borrow().preparations, 1);
+    assert_eq!(b.borrow().opened, 1);
+    player.read_with(cx, |p, _| {
+        let PlaybackState::Failed(error) = p.state() else {
+            panic!("expected failure")
+        };
+        assert_eq!(error.kind(), ErrorKind::OutputUnavailable);
+        assert!(error.message().contains("no plugin"));
+    });
+}
+
+#[gpui::test]
+fn closing_one_waiter_does_not_cancel_another(cx: &mut TestAppContext) {
+    let (a, closed) = backend("first", None);
+    let (b, kept) = backend("second", None);
+    let (done, waiting) = async_channel::bounded(1);
+    closed.borrow_mut().preparation = Some(waiting.clone());
+    kept.borrow_mut().preparation = Some(waiting);
+    let first = player(vec![a], cx);
+    let second = player(vec![b], cx);
+    second.update(cx, |p, _| p.play());
+    cx.run_until_parked();
+    first.update(cx, VideoPlayer::close);
+    cx.run_until_parked();
+    assert_eq!(kept.borrow().opened, 0);
+    drop(done);
+    cx.run_until_parked();
+    assert_eq!(closed.borrow().opened, 0);
+    assert_eq!(kept.borrow().opened, 1);
+    assert_eq!(kept.borrow().commands, ["play"]);
 }

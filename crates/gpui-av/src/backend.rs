@@ -112,6 +112,14 @@ pub trait Backend: 'static {
         "unknown"
     }
 
+    /// Optional shared initialization to await before a fallback attempt.
+    /// [`crate::Fallback`] retains commands while this task runs and calls
+    /// [`Self::open`] once it finishes. Report initialization errors in
+    /// `open`. Direct callers can still invoke `open` without this hint.
+    fn prepare(&self, _cx: &mut App) -> Option<gpui::Task<()>> {
+        None
+    }
+
     /// Starts loading `source`. Runs on the main thread and must not block:
     /// loading goes on in the background and its progress arrives through
     /// `events`.

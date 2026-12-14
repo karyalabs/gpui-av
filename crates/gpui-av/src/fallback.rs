@@ -77,6 +77,7 @@ impl Backend for Fallback {
             source,
             events,
             current: None,
+            preparing: None,
             attempt: 0,
             ready: false,
             held_info: None,
@@ -86,7 +87,7 @@ impl Backend for Fallback {
             mounts: 0,
             mounted: None,
         }));
-        match Chain::open_next(&chain, cx) {
+        match Chain::open_next(&chain, cx, false) {
             Some(error) => Err(error),
             None => Ok(Box::new(FallbackSession { chain })),
         }
@@ -120,6 +121,8 @@ struct Chain {
     /// Where the events for the player go.
     events: EventSink,
     current: Option<Current>,
+    /// Closing the player cancels its waiter, independent of the shared loader.
+    preparing: Option<gpui::Task<()>>,
     /// Counts the backends opened, so events from one that was passed over
     /// are ignored.
     attempt: usize,
@@ -145,9 +148,9 @@ fn retryable(error: &Error) -> bool {
 impl Chain {
     /// Opens the source with the next backend that does not refuse it at
     /// once. Returns the error to fail with when none is left.
-    fn open_next(chain: &Rc<RefCell<Self>>, cx: &mut App) -> Option<Error> {
+    fn open_next(chain: &Rc<RefCell<Self>>, cx: &mut App, mut prepared: bool) -> Option<Error> {
         loop {
-            let (backend, source, attempt) = {
+            let (backend, attempt) = {
                 let mut this = chain.borrow_mut();
                 // The session passed over goes first, with what it mounted.
                 this.mounted = None;
@@ -155,9 +158,34 @@ impl Chain {
                 let Some(backend) = this.backends.get(this.next).cloned() else {
                     return Some(this.final_error());
                 };
-                this.next += 1;
                 this.attempt += 1;
-                (backend, this.source.clone(), this.attempt)
+                (backend, this.attempt)
+            };
+            if !prepared && let Some(task) = backend.prepare(cx) {
+                // Invalidate the previous attempt immediately. Keep no media
+                // or player alive while the process-wide loader finishes.
+                let weak = Rc::downgrade(chain);
+                let waiter = cx.spawn(async move |cx| {
+                    task.await;
+                    if let Some(chain) = weak.upgrade() {
+                        if let Some(waiter) = chain.borrow_mut().preparing.take() {
+                            waiter.detach();
+                        }
+                        cx.update(|cx| {
+                            if let Some(error) = Chain::open_next(&chain, cx, true) {
+                                chain.borrow().events.fail(error);
+                            }
+                        });
+                    }
+                });
+                chain.borrow_mut().preparing = Some(waiter);
+                return None;
+            }
+            prepared = false;
+            let source = {
+                let mut this = chain.borrow_mut();
+                this.next += 1;
+                this.source.clone()
             };
             let (sink, receiver) = EventSink::channel();
             match backend.open(source, sink, cx) {
@@ -211,7 +239,7 @@ impl Chain {
                 this.refuse(name, error);
                 this.held_info = None;
                 drop(this);
-                if let Some(error) = Chain::open_next(chain, cx) {
+                if let Some(error) = Chain::open_next(chain, cx, false) {
                     chain.borrow().events.fail(error);
                 }
             }
@@ -399,6 +427,9 @@ impl Session for FallbackSession {
 
     fn backend_name(&self) -> Option<&'static str> {
         let chain = self.chain.borrow();
+        if chain.preparing.is_some() {
+            return chain.backends.get(chain.next).map(|b| b.name());
+        }
         let current = chain.current.as_ref()?;
         Some(current.session.backend_name().unwrap_or(current.name))
     }

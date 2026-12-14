@@ -271,7 +271,15 @@ Work in this order. Close an item with linked measurements or tests.
    all five Mac samples finished within 163 ms of the target. The
    largest foreground wait was 112 ms. Leave the guard experimental.
    Windows submitted 240/240 pictures, but GStreamer audio fallback
-   timed out after 39.91 s. Trace startup and foreground stalls.
+   timed out after 39.91 s. [E51](../experiments/e51-loader/) lets GPUI
+   handle commands while GStreamer scans plugins. With a fresh Linux
+   registry, median player creation fell from 1,009 ms to 62 µs in four
+   audio pairs. Playing improved by 37 ms paired, with one slower start.
+   Active RSS rose by 0.16 MiB paired. No sustained CPU claim. Trace the
+   remaining 157 ms polling gap and verify Windows audio independently.
+   With visible controls and sound, first picture fell from 497 to 389 ms.
+   CPU was 40.27% → 37.01%, RSS 166.98 → 166.92 MiB, drops 10 → 7.
+   Paused CPU rose in all pairs. Seek p95 rose from 61 to 82 ms.
    In [four fresh pairs](../experiments/e47-frame-move/#fresh-external-reference)
    with sound, mpv x11 used 19.10% CPU and 80.82 MiB RSS vs stock
    gpui-av at 30.69% and 165.30 MiB. GPUI submitted 954/958 pictures.
