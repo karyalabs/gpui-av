@@ -969,6 +969,7 @@ fn state_label(state: &PlaybackState) -> String {
         PlaybackState::Paused => "paused",
         PlaybackState::Buffering => "buffering",
         PlaybackState::Ended => "ended",
+        PlaybackState::Closed => "closed",
         PlaybackState::Failed(_) => "failed",
     }
     .to_string()

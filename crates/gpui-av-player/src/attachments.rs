@@ -6,11 +6,13 @@ use gpui::{App, AppContext, Entity};
 /// no player, decoder, task or timer. Notify the parent after open or close.
 ///
 /// Use a unique ID per attachment, including when one message has many files.
-/// A retained player handle stays valid after switching, but is paused.
+/// By default a retained handle is paused on switch and can resume.
+/// Use [`Self::release_on_close`] to end these sessions permanently.
 pub struct AttachmentPlayer<Id> {
     active: Option<(Id, Entity<PlayerView>)>,
     volume: f32,
     muted: bool,
+    release: bool,
 }
 
 impl<Id> Default for AttachmentPlayer<Id> {
@@ -19,11 +21,21 @@ impl<Id> Default for AttachmentPlayer<Id> {
             active: None,
             volume: 1.,
             muted: false,
+            release: false,
         }
     }
 }
 
 impl<Id: Eq> AttachmentPlayer<Id> {
+    /// Permanently release the session when switching, retrying or closing,
+    /// even if a row or observer still holds a view or player handle.
+    /// Retained players enter [`super::PlaybackState::Closed`] unless failed.
+    #[must_use]
+    pub fn release_on_close(mut self) -> Self {
+        self.release = true;
+        self
+    }
+
     /// Start this attachment from the beginning. Opening the same ID again
     /// retries with a fresh source. Pass `source.audio_only()` for voice notes.
     /// Mute and volume carry over. Tracks, captions and looping are per file.
@@ -46,14 +58,18 @@ impl<Id: Eq> AttachmentPlayer<Id> {
             .map(|(_, view)| view.clone())
     }
 
-    /// Pause and release the active view, for example on leaving a channel.
-    /// Other handles owned by the app must also be dropped to free the session.
+    /// Remove the active view. The default pauses the session until the
+    /// final handle drops. [`Self::release_on_close`] releases it now.
     pub fn close(&mut self, cx: &mut App) {
         if let Some((_, view)) = self.active.take() {
-            view.read(cx).player().clone().update(cx, |player, _| {
+            view.read(cx).player().clone().update(cx, |player, cx| {
                 self.volume = player.volume();
                 self.muted = player.muted();
-                player.pause();
+                if self.release {
+                    player.close(cx);
+                } else {
+                    player.pause();
+                }
             });
         }
     }

@@ -572,3 +572,92 @@ fn native_presentation_through_fallback_yields_to_subtitles(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(!log.borrow().overlay);
 }
+
+#[gpui::test]
+fn close_releases_the_session_even_with_retained_handles(cx: &mut TestAppContext) {
+    let (backend, log) = scripted();
+    let player = cx.new(|cx| VideoPlayer::with_backend(source(), backend, cx));
+    let retained = player.clone();
+    let events = record_events(&player, cx);
+    let sink = sink(&log);
+    sink.info(MediaInfo {
+        duration: Some(Duration::from_secs(20)),
+        ..MediaInfo::default()
+    });
+    sink.state(PlaybackState::Playing);
+    cx.run_until_parked();
+    events.borrow_mut().clear();
+    let captions = gpui_av::Subtitles::parse("1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
+    player.update(cx, |p, cx| {
+        p.set_subtitles(Some(captions.clone()), cx);
+        sink.state(PlaybackState::Ended);
+        p.close(cx);
+        assert_eq!(log.borrow().sessions_dropped, 1);
+        p.close(cx);
+    });
+    sink.state(PlaybackState::Playing);
+    sink.seeked(Duration::from_secs(2));
+    sink.info(MediaInfo::default());
+    sink.fail(Error::new(ErrorKind::Unsupported, "too late"));
+    cx.run_until_parked();
+    retained.update(cx, |p, cx| {
+        p.play();
+        p.seek(Duration::from_secs(1));
+        p.set_subtitles(Some(captions), cx);
+        assert!(p.subtitles().is_none());
+        assert_eq!(p.state(), &PlaybackState::Closed);
+        assert_eq!(p.position(), Duration::ZERO);
+        assert!(p.buffered().is_empty());
+        assert_eq!(p.duration(), Some(Duration::from_secs(20)));
+        assert_eq!(p.stats(), Stats::new(120, 2));
+    });
+    assert_eq!(
+        *events.borrow(),
+        [PlayerEvent::StateChanged(PlaybackState::Closed)]
+    );
+    assert_eq!(log.borrow().sessions_dropped, 1);
+    assert!(log.borrow().commands.is_empty());
+}
+
+#[gpui::test]
+fn close_during_loading_ignores_queued_ready(cx: &mut TestAppContext) {
+    let (backend, log) = scripted();
+    let player = cx.new(|cx| VideoPlayer::with_backend(source().audio_only(), backend, cx));
+    let events = record_events(&player, cx);
+    player.update(cx, |p, cx| {
+        sink(&log).state(PlaybackState::Ready);
+        p.close(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *events.borrow(),
+        [PlayerEvent::StateChanged(PlaybackState::Closed)]
+    );
+    assert_eq!(log.borrow().sessions_dropped, 1);
+}
+
+#[gpui::test]
+fn closing_releases_the_mount_even_when_the_stage_stays_visible(cx: &mut TestAppContext) {
+    let (backend, log) = scripted();
+    let player = cx.new(|cx| VideoPlayer::with_backend(source(), backend, cx));
+    sink(&log).info(MediaInfo {
+        natural_size: Some(size(640, 360)),
+        has_video: true,
+        ..MediaInfo::default()
+    });
+    cx.run_until_parked();
+    let (_stage, cx) = cx.add_window_view({
+        let player = player.clone();
+        |_, _| Stage {
+            player,
+            shown: true,
+            overlay: false,
+        }
+    });
+    cx.run_until_parked();
+    assert_eq!(log.borrow().mounted, (1, 0));
+    player.update(cx, VideoPlayer::close);
+    cx.run_until_parked();
+    assert_eq!(log.borrow().mounted, (1, 1));
+    assert_eq!(log.borrow().sessions_dropped, 1);
+}

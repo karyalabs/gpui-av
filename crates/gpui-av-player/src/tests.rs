@@ -410,3 +410,31 @@ fn timeline_ticks_only_while_the_bar_alone_is_visible(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+fn attachment_release_ends_retained_video_and_audio_handles(cx: &mut TestAppContext) {
+    let log = Rc::new(Record::default());
+    cx.update(|cx| gpui_av::set_default_backend(Rc::new(Mock(log.clone())), cx));
+    let mut slot = AttachmentPlayer::default().release_on_close();
+    cx.update(|cx| slot.open(1, Source::file("one.mp4"), cx));
+    cx.run_until_parked();
+    let video = slot.view_for(&1).unwrap();
+    let first = video.read_with(cx, |view, _| view.player.clone());
+    first.update(cx, |p, cx| p.set_volume(0.25, cx));
+    cx.update(|cx| slot.open(2, Source::file("voice.mp4").audio_only(), cx));
+    cx.run_until_parked();
+    video.read_with(cx, |v, cx| {
+        assert_eq!(v.player.read(cx).state(), &PlaybackState::Closed)
+    });
+    let audio = slot.view_for(&2).unwrap();
+    audio.read_with(cx, |v, cx| {
+        assert_eq!(v.player.read(cx).volume(), 0.25);
+        assert!(v.ticker.is_some());
+    });
+    cx.update(|cx| slot.close(cx));
+    cx.run_until_parked();
+    audio.read_with(cx, |v, cx| {
+        assert_eq!(v.player.read(cx).state(), &PlaybackState::Closed);
+        assert!(v.ticker.is_none());
+    });
+}

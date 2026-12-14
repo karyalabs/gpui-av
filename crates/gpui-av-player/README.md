@@ -63,7 +63,21 @@ cx.notify();
 
 Opening another file pauses the old player before starting the new one.
 Mute and volume carry over. Open the same ID again to retry a download.
-Drop extra handles held by the host to let the previous decoder go.
+By default, another handle can resume the old session. If your app
+keeps old views in a cache, use this configuration to release playback
+resources on switch, retry or dismissal even while those handles live.
+
+```rust
+let mut playback = AttachmentPlayer::<String>::default().release_on_close();
+```
+
+For direct video or audio handles, call
+`player.update(cx, VideoPlayer::close)`. This ends playback for every
+handle to that entity. A closed view renders no controls or picture.
+The player keeps its media information and final statistics. Create a
+new player to reopen the source. Use `pause()` for a resumable stop.
+Hosts matching every playback state need to handle the new
+`PlaybackState::Closed` variant.
 Scrolling a row out of view leaves audio running until you call `close`.
 See the [runnable attachment list](examples/attachments.rs).
 

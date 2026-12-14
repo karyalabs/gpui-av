@@ -156,7 +156,10 @@ impl Element for Video {
     ) {
         let (natural_size, wants_frames) = {
             let player = self.player.read(cx);
-            (player.natural_size(), player.wants_frames())
+            let size = player
+                .natural_size()
+                .filter(|_| player.state() != &crate::PlaybackState::Closed);
+            (size, player.wants_frames())
         };
         // A scrolling parent can hide a non-empty element, or expose only
         // its bars. Keep layout and playback alive in either case.

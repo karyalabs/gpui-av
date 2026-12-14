@@ -637,6 +637,9 @@ impl Render for PlayerView {
             self.update_ticker(cx);
         }
         let player = self.player.read(cx);
+        if player.state() == &PlaybackState::Closed {
+            return div().id("player").w_full();
+        }
         let status = match player.state() {
             PlaybackState::Failed(error) => {
                 Some(format!("Cannot play this media ({:?})", error.kind()))
