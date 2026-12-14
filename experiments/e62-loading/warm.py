@@ -5,7 +5,7 @@ import runpy
 import sys
 
 
-def report(directory):
+def report(directory, labels="preload / on demand"):
     audit = runpy.run_path(str(Path("experiments/e45-sampling/audit.py")))
     index = audit["e44"]["video"]["timestamps"]()
     combined = []
@@ -16,10 +16,10 @@ def report(directory):
             raise ValueError("unmatched pairs, inspect the individual runs")
         if file == "reversed.jsonl":
             pairs = [dict(before=p["after"], after=p["before"]) for p in pairs]
-        print(file, "preload / on demand")
+        print(file, labels)
         audit["summarize"](pairs)
         combined.extend(pairs)
-    print("pooled preload / on demand")
+    print("pooled", labels)
     audit["summarize"](combined)
 
 

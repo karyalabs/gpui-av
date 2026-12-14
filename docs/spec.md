@@ -82,6 +82,16 @@ Work in this order. Close an item with linked measurements or tests.
    Both missed the ten-second window. Read CPU at timer wake, record
    the independent RSS read interval and verify presentation timestamps
    against the pinned film. Keep late callbacks out of comparisons.
+   [Mac follow-up](https://github.com/karyalabs/gpui-av/actions/runs/49266838588/job/151574656411)
+   recorded a 24.94 s run even with the activity guard. Keep macOS
+   timer lateness open.
+   [E64](../experiments/e64-headers/) bounds temporary storage for
+   local MP4 video metadata by seeking past unused sample tables.
+   Bytes read fell from 45,258 to 16,384. A padded probe saved 32 MiB
+   peak RSS. Eight paired stock player trials measured 31.79 → 34.24%
+   CPU, 166.96 → 167.03 MiB and 15 → 6 drops. The CPU result flipped
+   with run order. Count only the probe savings. Keep sustained CPU,
+   RSS, sync and frame parity open.
    Profile visible decode, color conversion, copies, GPUI upload and
    composition separately. Compare native YUV, packed uploads and shared
    GPU buffers on the same device. Require frame parity, lower CPU and

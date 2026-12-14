@@ -1,0 +1,16 @@
+{"clip": "original", "version": "before", "count": 20000, "read": 45258, "ns": 3898, "peak_kib": 1136, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "original", "version": "after", "count": 20000, "read": 16384, "ns": 2410, "peak_kib": 1104, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "original", "version": "after", "count": 20000, "read": 16384, "ns": 1996, "peak_kib": 1104, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "original", "version": "before", "count": 20000, "read": 45258, "ns": 3854, "peak_kib": 1132, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "original", "version": "before", "count": 20000, "read": 45258, "ns": 3616, "peak_kib": 1132, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "original", "version": "after", "count": 20000, "read": 16384, "ns": 2448, "peak_kib": 1100, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "original", "version": "after", "count": 20000, "read": 16384, "ns": 1934, "peak_kib": 1104, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "original", "version": "before", "count": 20000, "read": 45258, "ns": 3999, "peak_kib": 1128, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "padded", "version": "before", "count": 4, "read": 33632458, "ns": 54756291, "peak_kib": 33828, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "padded", "version": "after", "count": 4, "read": 40960, "ns": 11939, "peak_kib": 1104, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "padded", "version": "after", "count": 4, "read": 40960, "ns": 7577, "peak_kib": 1096, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "padded", "version": "before", "count": 4, "read": 33632458, "ns": 24113916, "peak_kib": 33860, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "padded", "version": "before", "count": 4, "read": 33632458, "ns": 21431670, "peak_kib": 33864, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "padded", "version": "after", "count": 4, "read": 40960, "ns": 7197, "peak_kib": 1104, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "padded", "version": "after", "count": 4, "read": 40960, "ns": 9608, "peak_kib": 1096, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}
+{"clip": "padded", "version": "before", "count": 4, "read": 33632458, "ns": 45402603, "peak_kib": 33864, "info": "Some(Mp4VideoInfo { format: [97, 118, 99, 49], width: 640, height: 360, colour: None })"}

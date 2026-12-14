@@ -55,6 +55,26 @@ To go back to the registry build, omit `--config` and build once without
 registry edit or environment variable is needed. The production workspace
 does not include a patch section.
 
+## Keeping a patch enabled in a host workspace
+
+The generated config uses Cargo's [`[patch.crates-io]`](https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html#the-patch-section).
+For a persistent override, prepare the same crate in a stable location
+such as `vendor/gpui-pre-wgpu` under the **host workspace root**.
+Add this to that root's `Cargo.toml` and omit `--config`.
+
+```toml
+[patch.crates-io]
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+```
+
+If the table exists, add just the package line. Ensure the directory is
+available on every build machine before Cargo runs. Keep the license and
+notices with vendored source and omit the machine-specific `gpui-av.toml`.
+Run `cargo tree -i gpui-pre-wgpu` to verify the path, review the lockfile
+change and check a clean build with `--locked`. This applies to the
+crates.io renderer. A host using a Git dependency needs an override
+matching its actual source and version.
+
 ## Texture reuse details
 
 The wgpu atlas allocates dedicated textures for images wider or taller
