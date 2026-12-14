@@ -278,6 +278,9 @@ struct Inner {
     shown: Option<Arc<RenderImage>>,
     retired: Vec<Arc<RenderImage>>,
     presented: u64,
+    last_frame_pts: Option<Duration>,
+    // Paused views otherwise stop polling OnVideoStreamTick entirely.
+    awaiting_frame: Option<Instant>,
     /// The frames drawn since the last seek, for telling a stalled
     /// picture from a slow one.
     run: FrameRun,
@@ -440,6 +443,8 @@ impl MfSession {
             shown: None,
             retired: Vec::new(),
             presented: 0,
+            last_frame_pts: None,
+            awaiting_frame: None,
             run: FrameRun::default(),
             last_paint: None,
             streams,
@@ -981,9 +986,15 @@ impl Inner {
             return;
         }
         self.run = FrameRun::default();
-        // SAFETY: a plain engine command on the main thread.
+        self.awaiting_frame = None;
+        // SAFETY: the seek and pause query run on the engine's main thread.
         if let Err(error) = unsafe { self.engine.SetCurrentTime(position.as_secs_f64()) } {
             log(&format!("seek failed: {error}"));
+        } else if self.shown.is_some() && unsafe { self.engine.IsPaused() }.as_bool() {
+            // A frame server can require ticks before it signals SEEKED.
+            // Wake only mounted video views. The event remains authoritative.
+            self.awaiting_frame = Some(Instant::now());
+            self.sink.frame_ready();
         }
     }
 
@@ -1010,6 +1021,8 @@ impl Inner {
                 }
                 self.presented += 1;
                 // OnVideoStreamTick gives the time in 100 ns units.
+                self.last_frame_pts = frame_time(pts);
+                self.awaiting_frame = None;
                 self.run.push(pts as f64 / 10_000_000.0);
             }
             Ok(None) => {}
@@ -1349,7 +1362,10 @@ impl Session for MfSession {
 
     fn stats(&self) -> Stats {
         // The engine does not say which frames it skipped.
-        Stats::new(self.inner.borrow().presented, 0)
+        let inner = self.inner.borrow();
+        let mut stats = Stats::new(inner.presented, 0);
+        stats.last_frame_pts = inner.last_frame_pts;
+        stats
     }
 
     fn paint(&mut self, placement: Placement, window: &mut Window, _cx: &mut App) {
@@ -1359,6 +1375,13 @@ impl Session for MfSession {
         }
         inner.last_paint = Some(Instant::now());
         inner.take_frame();
+        if let Some(start) = inner.awaiting_frame {
+            if start.elapsed() < Duration::from_secs(1) {
+                window.request_animation_frame();
+            } else {
+                inner.awaiting_frame = None;
+            }
+        }
         for image in inner.retired.drain(..) {
             // Frees the old frame's texture in GPUI's atlas.
             if let Err(error) = window.drop_image(image) {
@@ -1390,9 +1413,30 @@ impl Drop for MfSession {
     }
 }
 
+// OnVideoStreamTick uses signed 100 ns units. Negative timestamps
+// cannot be represented by Stats. Split seconds to avoid overflow.
+fn frame_time(ticks: i64) -> Option<Duration> {
+    let ticks = u64::try_from(ticks).ok()?;
+    Some(Duration::new(
+        ticks / 10_000_000,
+        (ticks % 10_000_000) as u32 * 100,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::FrameRun;
+    use super::{Duration, FrameRun, frame_time};
+
+    #[test]
+    fn media_engine_ticks_are_not_milliseconds() {
+        assert_eq!(frame_time(-1), None);
+        assert_eq!(frame_time(0), Some(Duration::ZERO));
+        assert_eq!(frame_time(40_000_001), Some(Duration::new(4, 100)));
+        assert_eq!(
+            frame_time(i64::MAX).unwrap().as_nanos(),
+            i64::MAX as u128 * 100
+        );
+    }
 
     fn run(rate: f64, count: u32) -> FrameRun {
         let mut run = FrameRun::default();

@@ -33,7 +33,8 @@ def video(args, record):
         record.update(checkpoint=phase, metrics=metrics)
         phases.append(phase)
         if phase == "seek_timeout":
-            raise RuntimeError("paused seek timed out")
+            failure = metrics["seek_failure"]
+            raise RuntimeError(f"paused seek timed out at {failure['target_seconds']}s")
     raise RuntimeError(f"incomplete lifecycle (exit {status}, phases {phases})")
 
 
