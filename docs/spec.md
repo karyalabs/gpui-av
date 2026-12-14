@@ -79,10 +79,11 @@ All 20 Linux decoder checks passed their assertions. Mixed-rate audio
 switching still emitted GStreamer audio metadata diagnostics.
 
 For gate 5, the [repeated attachment check](desktop-release.md#repeated-attachment-lifecycle)
-released all 30 players on Linux. File descriptors held at 21, threads
-settled at 20 and neither file stayed open. Resident memory rose from
-73,148 to 95,284 KiB over ten cycles. Check whether it stabilizes over a
-longer run before closing this gate.
+released all 300 players over 100 cycles on Linux. File descriptors
+held at 21, threads settled at 20 and neither file stayed open. Resident
+memory rose from 73,736 KiB to 110,364 KiB by cycle 20 and measured
+110,168 KiB at cycle 100. This covers the windowless host. Check native
+output and mounted views separately.
 
 ### Scope on hold
 

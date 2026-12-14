@@ -119,7 +119,7 @@ not rule out native diagnostics. Inspect stderr for critical errors.
 ## Repeated attachment lifecycle
 
 Run `"$bin/desktop-smoke" lifecycle "$clip" voice.wav` in one process.
-Each of ten cycles opens a missing file, then video and standalone audio.
+Set `GPUI_AV_CYCLES=100` for the longer Linux check. By default each of ten cycles opens a missing file, then video and standalone audio.
 The host rotates between closing during seek, closing immediately after
 play and dropping the last handle during seek. Retained handles must stay
 closed, failures must keep their error and every weak handle must expire.

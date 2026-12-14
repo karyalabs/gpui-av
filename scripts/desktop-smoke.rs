@@ -41,7 +41,9 @@ async fn lifecycle(cx: &mut AsyncApp, video: std::path::PathBuf, audio: std::pat
     let missing = video.with_extension("missing.mp4");
     assert!(!missing.exists());
     let mut released = Vec::new();
-    for cycle in 0..10 {
+    let cycles = std::env::var("GPUI_AV_CYCLES").map_or(10, |v| v.parse::<u32>().unwrap());
+    assert!(cycles >= 3);
+    for cycle in 0..cycles {
         for (index, path) in [&missing, &video, &audio].into_iter().enumerate() {
             let player = cx.update(|cx| {
                 let source = Source::file(path.clone());
