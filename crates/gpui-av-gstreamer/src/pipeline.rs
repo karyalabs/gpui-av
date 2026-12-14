@@ -284,13 +284,16 @@ impl Pipeline {
             Some(proxy) => (proxy.url(), &[][..]),
             None => (uri, headers),
         };
-        // GStreamer 1.24 loses the MP4 full-range flag. Preserve the
-        // existing caps correction from the same metadata scan.
-        let serial = hint.as_ref().is_some_and(VideoHint::serial);
+        let serial_decode = hint.as_ref().is_some_and(VideoHint::serial);
         let video = match hint {
             Some(VideoHint::Mp4(info)) => Some(info),
             _ => None,
         };
+        // E53: Matroska only needs the decoder limit for the memory
+        // saving. Keep conversion, queue and color policy MP4-specific.
+        let serial = serial_decode && video.is_some();
+        // GStreamer 1.24 loses the MP4 full-range flag. Preserve the
+        // existing caps correction from the same metadata scan.
         let colour_override = video
             .and_then(|v| v.colour)
             .filter(|c| c.full_range)
@@ -322,10 +325,10 @@ impl Pipeline {
             }
 
             #[cfg(feature = "short-queue")]
-            if serial && video.is_some() && local && !audio_only {
+            if serial && local && !audio_only {
                 queue::watch(api, playbin);
             }
-            if serial {
+            if serial_decode {
                 (gobject.g_signal_connect_data)(
                     playbin,
                     c"element-setup".as_ptr(),
@@ -366,7 +369,6 @@ impl Pipeline {
                 #[cfg(feature = "planar")]
                 let planar = cfg!(all(target_os = "linux", target_pointer_width = "64"))
                     && serial
-                    && video.is_some()
                     && api.video.is_some()
                     && video.and_then(|v| v.colour).is_none_or(planar_colour);
                 #[cfg(not(feature = "planar"))]

@@ -72,9 +72,9 @@ apply across the build. Neither requires a GPUI patch or overlay.
 - `gstreamer-low-memory` also shortens the decoded queue on eligible
   local SD H.264 MP4s. [E41](experiments/e41-combined/) measured
   about 4 MiB saved with an earlier build. For small local H.264 MKVs
-  up to 30 fps it can limit decoder and conversion workers instead.
-  [E52](experiments/e52-mkv/) saved 8.62 MiB in the median matched
-  player pair, with slower seeks and four extra drops over seven pairs.
+  up to 30 fps it can limit decoder workers. [E53](experiments/e53-workers/)
+  saved 7.99 MiB in the median matched player comparison with equal
+  frame counts. Full-player CPU, seek time and clock drift increased.
   Both paths are experimental.
 
 ```sh

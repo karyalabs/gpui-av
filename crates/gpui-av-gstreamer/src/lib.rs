@@ -23,9 +23,9 @@
 //!
 //! The experimental `mkv-workers` feature extends the local SD AVC MP4
 //! worker limit to Matroska with one video track and a declared frame
-//! period of at least 33,333,333 ns in the first 8 KiB. It limits
-//! avdec_h264 and videoconvert to one worker each. The optional planar
-//! and short-queue optimizations remain MP4-only.
+//! period of at least 33,333,333 ns in the first 8 KiB. For Matroska
+//! it limits avdec_h264 to one worker and leaves conversion automatic.
+//! The optional planar and short-queue optimizations remain MP4-only.
 //!
 //! The experimental `planar` Cargo feature lets 64-bit Linux sessions
 //! negotiate progressive 8-bit I420 for small local AVC files and defer

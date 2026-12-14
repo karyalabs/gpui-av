@@ -44,15 +44,19 @@ Use the E43 setup plus xwininfo and ImageMagick on an isolated display.
 
 ```bash
 set -eu
+# Fetch the experimental commit if the local clone only has squashed main.
+git cat-file -e 92d0af6^{commit} 2>/dev/null || git fetch origin refs/pull/118/head
 bash scripts/fetch-real-clips.sh --sample
 d=$(mktemp -d)
 mkdir "$d/base" "$d/before" "$d/after"
 git archive 93c468f | tar -xC "$d/base"
+mkdir "$d/candidate"
+git archive 92d0af6 | tar -xC "$d/candidate"
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64
 export CARGO_TARGET_DIR="$PWD/target" GSETTINGS_BACKEND=memory
 (cd "$d/base" && cargo build --release --locked -p gpui-av-lab --example backend --example pacing)
 cp target/release/examples/{backend,pacing} "$d/before/"
-cargo build --release --locked -p gpui-av-lab -p gpui-av-gstreamer \
+cargo build --release --locked --manifest-path "$d/candidate/Cargo.toml" -p gpui-av-lab -p gpui-av-gstreamer \
   --features gpui-av-gstreamer/mkv-workers --example backend --example pacing
 cp target/release/examples/{backend,pacing} "$d/after/"
 ffmpeg -v error -i 'clips/real/Big Buck Bunny.mp4' -map 0:v:0 -map 0:a:0 \
@@ -104,7 +108,7 @@ runs for sound and submission checks.
 
 The [E38 comparison](pixels.txt) matched all six candidate windows
 against the baseline with captions on and off at four seconds in
-open, covered and clipped modes. The final low-memory profile reproduced
+open, covered and clipped modes. The E52 low-memory prototype reproduced
 the same hashes. The initial [E27 tests](track.jsonl) passed in both
 builds before gating. After gating, one default run completed both Rust
 tests with no reported drops but **failed** the diagnostic check with
@@ -149,7 +153,7 @@ savings were 8.62 and 5.05 MiB, respectively. CPU rose in four pairs
 and seek p95 rose in five. Keep automatic scheduling by default.
 
 The comparison isolated the worker change before feature gating.
-Enable it directly with `gpui-av-gstreamer/mkv-workers` or through
+At 92d0af6 it was available directly with `gpui-av-gstreamer/mkv-workers` or through
 the experimental `gstreamer-low-memory` feature on the platform and
-player crates. The latter also enables MP4-specific options. Test
-decoder and conversion workers independently before widening use.
+player crates. The latter also enables MP4-specific options. [E53](../e53-workers/) tested
+the stages independently and retained only the decoder limit for MKV.
