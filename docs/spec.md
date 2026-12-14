@@ -353,6 +353,11 @@ Work in this order. Close an item with linked measurements or tests.
    diagnostic only. Preserve host policy and the default CPU target.
    In four more pairs, mpv x11 used 18.85% CPU and 80.92 MiB
    against gpui-av at 29.38% and 166.63 MiB with this setting.
+   [E61](../experiments/e61-screen/) caught a black GL window despite
+   238 submissions. Verify advancing screen pixels separately. With
+   Xvfb shared memory disabled for both, Vulkan vs GL used 37.07% vs
+   50.25% CPU, 167.87 vs 164.59 MiB RSS and lost 7 vs 5 of 960 frames.
+   Retain stock adapter selection.
    [E58](../experiments/e58-queue/) isolates the short decoded queue
    with sound. Windowless CPU fell from 6.06% to 4.72% and RSS from
    66.18 to 64.53 MiB. Full player RSS fell from 167.04 to 165.61 MiB
