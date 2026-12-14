@@ -105,6 +105,12 @@ extra options and require the actual cue. [Ubuntu 26.04](https://github.com/kary
 kept reporting the initial audio track under GStreamer 1.28.2 and the
 separate decoder suite stalled. All three hosts released 30 players.
 
+The same failures reproduced in a clean Ubuntu 26.04 container. After
+[handling deferred selection](desktop-release.md#asynchronous-track-selection),
+the packaged MP4 check and all 12 GStreamer session tests passed there.
+The Linux 1.26.2 check also passed all 20 decoder assertions. Keep the
+mixed-rate diagnostics on that older version separate from the 1.28 fix.
+
 For gate 5, the [repeated attachment check](desktop-release.md#repeated-attachment-lifecycle)
 released all 300 players over 100 cycles on Linux. File descriptors
 held at 21, threads settled at 20 and neither file stayed open. Resident

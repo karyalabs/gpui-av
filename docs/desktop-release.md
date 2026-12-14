@@ -147,3 +147,23 @@ Linux also checks for remaining descriptors to the two media files and
 prints process memory, file descriptor and thread counts. These short
 runs catch retained players and files. They cannot establish a long-term
 memory ceiling or audible silence.
+
+## Asynchronous track selection
+
+GStreamer 1.28 commits input changes on a streaming thread. A host should
+observe the selected track in later player updates. Reading the index
+immediately after requesting a switch can still return the previous one.
+The Linux test checks the confirmed index and the cue itself. For local
+text switches gpui-av flushes before requesting a new input on 1.28 and
+later, keeping the original order for synchronous selectors.
+
+This adaptation follows the behavior of GStreamer 1.28.2
+[input-selector](https://github.com/GStreamer/gstreamer/blob/1.28.2/subprojects/gstreamer/plugins/elements/gstinputselector.c#L1520-L1678)
+by Julien Moutte, Ronald S. Bultje, Jan Schmidt, Wim Taymans, Andy Wingo,
+Nokia Corporation, Sebastian Dröge and contributors, and
+[playbin](https://github.com/GStreamer/gstreamer/blob/1.28.2/subprojects/gst-plugins-base/gst/playback/gstplaybin2.c#L3124-L3188)
+by Wim Taymans, Sebastian Dröge, Collabora Ltd. and contributors.
+The [property watch API](https://gstreamer.freedesktop.org/documentation/gstreamer/gstelement.html#gst_element_add_property_notify_watch)
+delivers confirmations over the existing bus. Both upstream source headers
+specify LGPL-2.0-or-later. The Rust implementation uses the installed
+library through its public API. No GStreamer source is included.
