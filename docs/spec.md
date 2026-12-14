@@ -245,6 +245,13 @@ Work in this order. Close an item with linked measurements or tests.
    each. The starting counter already included three replacements
    while the old picture remained on screen. Record both boundary
    clocks and keep stress runs separate. E45's exact cause is unknown.
+   Remove the one-element SmallVec clone when constructing images in
+   GStreamer, Media Foundation and the lab. A pointer regression check
+   failed on d12713d and passes with a moved frame. Avoiding one copy
+   of 640×360 BGRA per frame removes 21.09 MiB/s of copied payload at
+   24 fps. The original media buffer still needs a copy and GPUI still
+   uploads the image. Measure actual CPU and RSS separately. Run E40
+   on changes to native session and engine code.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

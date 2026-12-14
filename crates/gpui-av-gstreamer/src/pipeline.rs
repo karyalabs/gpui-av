@@ -14,7 +14,6 @@ use gpui_av::{
     TransferFunction,
 };
 use image::{Frame as ImageFrame, RgbaImage};
-use smallvec::SmallVec;
 
 use crate::ffi::{self, Api, GstMessage};
 
@@ -1576,10 +1575,7 @@ unsafe fn copy_frame(
 
 fn picture(width: u32, height: u32, pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
     let image = RgbaImage::from_raw(width, height, pixels)?;
-    Some(Arc::new(RenderImage::new(SmallVec::from_elem(
-        ImageFrame::new(image),
-        1,
-    ))))
+    Some(Arc::new(RenderImage::new([ImageFrame::new(image)])))
 }
 
 /// A buffering range from a query, as times; `None` for a format this
@@ -1646,6 +1642,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn picture_moves_the_owned_pixel_buffer_into_gpui() {
+        let pixels = vec![3, 5, 7, 255, 11, 13, 17, 128];
+        let original = pixels.as_ptr();
+        let image = picture(2, 1, pixels).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        assert_eq!(bytes, [3, 5, 7, 255, 11, 13, 17, 128]);
+        assert_eq!(image.frame_count(), 1);
+        assert_eq!(bytes.as_ptr(), original, "pixel allocation was copied");
+    }
 
     #[test]
     fn duplicate_filter_requires_an_accepted_picture_and_no_pending_frame() {

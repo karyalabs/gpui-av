@@ -26,7 +26,6 @@ libloading = "0.8"
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit"] }
 # The versions GPUI itself uses, for building frames by hand.
 image = { version = "0.25.1", default-features = false }
-smallvec = "1.6"
 # std::time::Instant does not exist in a browser; this one does.
 web-time = "1.1"
 serde = { version = "1", features = ["derive"] }

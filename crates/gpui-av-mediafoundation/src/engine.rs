@@ -10,7 +10,6 @@ use gpui_av::{
     Source, Stats, Track, TrackKind,
 };
 use image::{Frame as ImageFrame, RgbaImage};
-use smallvec::SmallVec;
 use windows::Win32::Foundation::RECT;
 
 use crate::http::{LastError, Opened, UrlRanges};
@@ -1102,10 +1101,7 @@ impl Inner {
             let Some(image) = RgbaImage::from_raw(width, height, pixels) else {
                 return Ok(None);
             };
-            Ok(Some(Arc::new(RenderImage::new(SmallVec::from_elem(
-                ImageFrame::new(image),
-                1,
-            )))))
+            Ok(Some(Arc::new(RenderImage::new([ImageFrame::new(image)]))))
         }
     }
 }

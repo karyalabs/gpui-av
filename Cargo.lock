@@ -2027,7 +2027,6 @@ dependencies = [
  "image",
  "libloading",
  "raw-window-handle",
- "smallvec",
  "x11rb",
 ]
 
@@ -2047,7 +2046,6 @@ dependencies = [
  "memory-stats",
  "serde",
  "serde_json",
- "smallvec",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -2064,7 +2062,6 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
- "smallvec",
  "windows 0.62.2",
  "windows-core 0.62.2",
 ]

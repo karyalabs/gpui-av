@@ -6,6 +6,8 @@ on:
       - ".github/workflows/native-probe.yml"
       - "experiments/e40-native/*.py"
       - "lab/examples/backend.rs"
+      - "crates/gpui-av-mediafoundation/src/engine.rs"
+      - "crates/gpui-av-avfoundation/src/macos/session.rs"
 
 permissions:
   contents: read
