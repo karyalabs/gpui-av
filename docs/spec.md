@@ -154,6 +154,13 @@ Work in this order. Close an item with linked measurements or tests.
    LLVM and lavapipe alone occupied 25.38 MiB PSS. Separate the cost
    of a running GPUI host from the cost of adding playback. Continue
    profiling full-window composition and compare on physical GPUs.
+   [E37](../experiments/e37-painter/) draws in scene order without
+   GPUI's depth buffer. RSS fell in seven of eight pairs by a median
+   3.18 MiB. Pooled CPU moved from 32.60% to 31.16%, but the repeat
+   rose from 30.65% to 30.77% with one loss vs zero stock. Pooled
+   seek p95 increased from 57.34 to 70.21 ms. Keep painter order
+   experimental. Compare overdraw under opaque panels and captions
+   before any upstream proposal. All five RGB fixtures matched.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
    device loss. Log the negotiated format, memory type and fallback reason.
    Verify 1080p60 and 4K using frame counts, A/V drift and peak GPU memory.

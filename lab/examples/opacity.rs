@@ -1,7 +1,7 @@
-//! Deterministic fixture for E19, E24 and E33. No decoder or fonts.
+//! Deterministic fixture for E19, E24, E33 and E37. No decoder or fonts.
 use gpui::{
     App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, RenderImage, Styled,
-    StyledImage, Window, WindowBounds, WindowOptions, div, img, px, rgb, size,
+    StyledImage, Window, WindowBounds, WindowOptions, div, img, px, rgb, rgba, size,
 };
 use image::{Frame, Rgba, RgbaImage};
 use std::{sync::Arc, time::Duration};
@@ -46,7 +46,9 @@ impl Strips {
 impl Render for Strips {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let gray = std::env::args_os().any(|arg| arg == "--grayscale");
+        let layers = std::env::args_os().any(|arg| arg == "--layers");
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -58,6 +60,44 @@ impl Render for Strips {
                     .grayscale(gray && row == 5)
                     .opacity(if row == 3 { 0.5 } else { 1.0 })
                     .rounded(px(if row == 4 { 28. } else { 0. }))
+            }))
+            .children(layers.then(|| {
+                // Cover the strips with a clipped opaque panel, place another
+                // sprite over it, then cross both with two more rectangles.
+                div()
+                    .absolute()
+                    .left(px(40.))
+                    .top(px(50.))
+                    .w(px(400.))
+                    .h(px(300.))
+                    .overflow_hidden()
+                    .bg(rgb(0x28c85a))
+                    .child(
+                        img(self.0[1].clone())
+                            .absolute()
+                            .left(px(20.))
+                            .top(px(60.))
+                            .w(px(512.))
+                            .h(px(64.)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(80.))
+                            .top(px(90.))
+                            .w(px(200.))
+                            .h(px(150.))
+                            .bg(rgb(0x6739b5)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(160.))
+                            .top(px(30.))
+                            .w(px(300.))
+                            .h(px(200.))
+                            .bg(rgba(0xff800080)),
+                    )
             }))
     }
 }

@@ -1,0 +1,352 @@
+--- a/src/wgpu_renderer.rs
++++ b/src/wgpu_renderer.rs
+@@ -1,10 +1,11 @@
++// Modified by Karya Labs for E37. Draw in scene order without a depth prepass.
+ // Modified for gpui-pre (snapshot of zed@344bcda): adapt device queues and sRGB detection to wgpu 30.0.1.
+ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
+ use anyhow::{Context as _, Result};
+ use bytemuck::{Pod, Zeroable};
+ use gpui::{
+     AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch, ScaledPixels,
+-    Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
++    Scene, Size, get_gamma_correction_ratios, quad_depth_scale,
+ };
+ use gpui_util::collections::FxHashMap;
+ use log::warn;
+@@ -71,13 +72,6 @@
+     pad: u32,
+ }
+
+-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+-
+-struct DepthTexture {
+-    texture: wgpu::Texture,
+-    view: wgpu::TextureView,
+-}
+-
+ #[repr(C)]
+ #[derive(Clone, Copy, Pod, Zeroable)]
+ struct PodBounds {
+@@ -125,7 +119,6 @@
+
+ struct WgpuPipelines {
+     quads: wgpu::RenderPipeline,
+-    opaque_quads: wgpu::RenderPipeline,
+     shadows: wgpu::RenderPipeline,
+     path_tiles: wgpu::RenderPipeline,
+     underlines: wgpu::RenderPipeline,
+@@ -223,9 +216,7 @@
+     rendering_params: RenderingParameters,
+     is_bgr: bool,
+     dual_source_blending: bool,
+-    transient_attachments: bool,
+     adapter_info: wgpu::AdapterInfo,
+-    depth_texture: Option<DepthTexture>,
+     /// Read by the headless renderer to create its render target.
+     #[cfg(all(
+         not(target_family = "wasm"),
+@@ -794,7 +785,6 @@
+                                texture_layout: Option<&wgpu::BindGroupLayout>,
+                                topology: wgpu::PrimitiveTopology,
+                                color_targets: &[Option<wgpu::ColorTargetState>],
+-                               depth_write_enabled: bool,
+                                module: &wgpu::ShaderModule| {
+             let mut bind_group_layouts = vec![Some(globals_layout), Some(data_layout)];
+             bind_group_layouts.extend(texture_layout.map(Some));
+@@ -828,13 +818,7 @@
+                     unclipped_depth: false,
+                     conservative: false,
+                 },
+-                depth_stencil: Some(wgpu::DepthStencilState {
+-                    format: DEPTH_FORMAT,
+-                    depth_write_enabled: Some(depth_write_enabled),
+-                    depth_compare: Some(wgpu::CompareFunction::Greater),
+-                    stencil: wgpu::StencilState::default(),
+-                    bias: wgpu::DepthBiasState::default(),
+-                }),
++                depth_stencil: None,
+                 multisample: wgpu::MultisampleState::default(),
+                 multiview_mask: None,
+                 cache: None,
+@@ -850,24 +834,6 @@
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
+-            &shader_module,
+-        );
+-
+-        let opaque_quads = create_pipeline(
+-            "opaque_quads",
+-            "vs_opaque_quad",
+-            "fs_opaque_quad",
+-            &layouts.globals,
+-            &layouts.instances,
+-            None,
+-            wgpu::PrimitiveTopology::TriangleStrip,
+-            &[Some(wgpu::ColorTargetState {
+-                format: surface_format,
+-                blend: None,
+-                write_mask: wgpu::ColorWrites::ALL,
+-            })],
+-            true,
+             &shader_module,
+         );
+
+@@ -880,7 +846,6 @@
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
+             &shader_module,
+         );
+
+@@ -893,7 +858,6 @@
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
+             &shader_module,
+         );
+
+@@ -906,7 +870,6 @@
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
+             &shader_module,
+         );
+
+@@ -919,7 +882,6 @@
+             Some(&layouts.texture),
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
+             &shader_module,
+         );
+
+@@ -950,7 +912,6 @@
+                     blend: Some(subpixel_blend),
+                     write_mask: wgpu::ColorWrites::COLOR,
+                 })],
+-                false,
+                 subpixel_module,
+             ))
+         } else {
+@@ -966,7 +927,6 @@
+             Some(&layouts.texture),
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
+             &shader_module,
+         );
+
+@@ -979,13 +939,11 @@
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target)],
+-            false,
+             &shader_module,
+         );
+
+         WgpuPipelines {
+             quads,
+-            opaque_quads,
+             shadows,
+             path_tiles,
+             underlines,
+@@ -1298,9 +1256,7 @@
+             rendering_params,
+             is_bgr: false,
+             dual_source_blending,
+-            transient_attachments: context.supports_transient_attachments(),
+             adapter_info: context.adapter.get_info(),
+-            depth_texture: None,
+             #[cfg(all(
+                 not(target_family = "wasm"),
+                 any(test, feature = "bench-support", feature = "test-support")
+@@ -1413,16 +1369,6 @@
+             bytemuck::bytes_of(&globals),
+         );
+         self.prepare_texture_bind_groups(scene);
+-        self.ensure_depth_texture(size);
+-        let depth_view = &self
+-            .depth_texture
+-            .as_ref()
+-            .context("depth texture missing")?
+-            .view;
+-        // Quads are written first, so their instance indices are their
+-        // indices in `scene.quads` on both transports, which the quad depths
+-        // rely on.
+-        debug_assert_eq!(instance_bindings.quads.first_instance, 0);
+
+         let mut encoder =
+             self.resources()
+@@ -1446,14 +1392,6 @@
+                     },
+                     depth_slice: None,
+                 })],
+-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+-                    view: depth_view,
+-                    depth_ops: Some(wgpu::Operations {
+-                        load: wgpu::LoadOp::Clear(0.0),
+-                        store: wgpu::StoreOp::Discard,
+-                    }),
+-                    stencil_ops: None,
+-                }),
+                 ..Default::default()
+             });
+             if let Some(queries) = queries.as_deref_mut() {
+@@ -1461,38 +1399,10 @@
+             }
+             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+
+-            self.draw_instances(
+-                &instance_bindings.quads,
+-                &self.resources().pipelines.opaque_quads,
+-                instance_range(0..scene.quads.len()),
+-                &mut pass,
+-            );
+-
+-            let viewport_width = size.width.0 as f32;
+-            let viewport_height = size.height.0 as f32;
+-            let mut quad_cursor: u32 = 0;
+             let mut path_tile_cursor = 0;
+             for batch in scene.batches() {
+-                // Quad shaders assign each quad its own depth.
+-                // In every other batch type, the depth is fixed to the position of the quad cursor.
+-                let (minimum_depth, maximum_depth) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
+-                    (0.0, 1.0)
+-                } else {
+-                    let depth = quad_depth(quad_cursor, depth_scale);
+-                    (depth, depth)
+-                };
+-                pass.set_viewport(
+-                    0.0,
+-                    0.0,
+-                    viewport_width,
+-                    viewport_height,
+-                    minimum_depth,
+-                    maximum_depth,
+-                );
+-
+                 match batch {
+                     PrimitiveBatch::Quads(range) => {
+-                        quad_cursor += range.len() as u32;
+                         self.draw_instances(
+                             &instance_bindings.quads,
+                             &self.resources().pipelines.quads,
+@@ -1574,41 +1484,6 @@
+             .queue
+             .submit(std::iter::once(encoder.finish()));
+         Ok(submission)
+-    }
+-
+-    fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
+-        let width = size.width.0 as u32;
+-        let height = size.height.0 as u32;
+-        if let Some(depth_texture) = &self.depth_texture
+-            && depth_texture.texture.width() == width
+-            && depth_texture.texture.height() == height
+-        {
+-            return;
+-        }
+-        let usage = if self.transient_attachments {
+-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+-        } else {
+-            wgpu::TextureUsages::RENDER_ATTACHMENT
+-        };
+-        let texture = self
+-            .resources()
+-            .device
+-            .create_texture(&wgpu::TextureDescriptor {
+-                label: Some("depth_texture"),
+-                size: wgpu::Extent3d {
+-                    width,
+-                    height,
+-                    depth_or_array_layers: 1,
+-                },
+-                mip_level_count: 1,
+-                sample_count: 1,
+-                dimension: wgpu::TextureDimension::D2,
+-                format: DEPTH_FORMAT,
+-                usage,
+-                view_formats: &[],
+-            });
+-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+-        self.depth_texture = Some(DepthTexture { texture, view });
+     }
+
+     fn write_instances(
+--- a/src/shaders.wgsl
++++ b/src/shaders.wgsl
+@@ -1,3 +1,4 @@
++// Modified by Karya Labs for E37. Draw in scene order without a depth prepass.
+ /* Functions useful for debugging:
+
+ // A heat map color for debugging (blue -> cyan -> green -> yellow -> red).
+@@ -551,14 +552,6 @@
+     return saturate(f32(quad_id + 1u) * globals.depth_scale);
+ }
+
+-// Opaque rectangles are drawn by the opaque pass instead of the quad pass.
+-fn is_opaque_rectangle(quad: Quad) -> bool {
+-    return quad.background.tag == 0u
+-        && quad.background.solid.a >= 1.0
+-        && !has_rounded_corners(quad.corner_radii)
+-        && !has_border(quad.border_widths);
+-}
+-
+ struct QuadVarying {
+     @builtin(position) position: vec4<f32>,
+     @location(0) @interpolate(flat) border_color: vec4<f32>,
+@@ -574,11 +567,6 @@
+     let quad = load_quad(instance_id);
+
+     var out = QuadVarying();
+-    if (is_opaque_rectangle(quad)) {
+-        out.position = CULLED_POSITION;
+-        return out;
+-    }
+-
+     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+     let clipped = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
+     out.position = to_device_position_impl(clipped.position);
+@@ -961,37 +949,6 @@
+     return a - b * trunc(a / b);
+ }
+
+-// --- opaque quads --- //
+-
+-struct OpaqueQuadVarying {
+-    @builtin(position) position: vec4<f32>,
+-    @location(0) @interpolate(flat) color: vec4<f32>,
+-}
+-
+-@vertex
+-fn vs_opaque_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> OpaqueQuadVarying {
+-    let quad_id = globals.quad_count - 1u - instance_id;
+-    let quad = load_quad(quad_id);
+-
+-    var out = OpaqueQuadVarying();
+-    if (!is_opaque_rectangle(quad)) {
+-        out.position = CULLED_POSITION;
+-        return out;
+-    }
+-
+-    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+-    let clipped = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
+-    out.position = to_device_position_impl(clipped.position);
+-    out.position.z = quad_depth(quad_id);
+-    out.color = blend_color(hsla_to_rgba(quad.background.solid), 1.0);
+-    return out;
+-}
+-
+-@fragment
+-fn fs_opaque_quad(input: OpaqueQuadVarying) -> @location(0) vec4<f32> {
+-    return input.color;
+-}
+-
+ // --- shadows --- //
+
+ struct Shadow {
