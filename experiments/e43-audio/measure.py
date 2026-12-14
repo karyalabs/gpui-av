@@ -1,4 +1,4 @@
-"""Compare audio-only processes feeding a private PulseAudio monitor on Linux."""
+"""Compare playback processes feeding a private PulseAudio monitor on Linux."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -114,7 +114,11 @@ def run(args, service, player, reference):
         pcm.seek(0)
         audio = mono(pcm.read())
     row["matches"] = [match(reference, audio, second) for second in (4, 9)]
-    if abs(row["media_seconds"] - 10) > .5 or row.get("presented", 0) or row.get("unmounted", 0):
+    if not 9.5 <= row["media_seconds"] <= 10.5 or row.get("unmounted", 0):
+        raise ValueError("unexpected clock or unmounted pictures")
+    if not args.audio and player is compare.gpui and not row.get("presented"):
+        raise ValueError("missing video")
+    if args.audio and row.get("presented", 0):
         raise ValueError("invalid audio-only playback")
     return row
 
@@ -122,6 +126,7 @@ def run(args, service, player, reference):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lab", type=Path)
+    parser.add_argument("--video", action="store_true", help="use pacing with stock controls and mpv x11")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--candidate", type=Path, help="compare two lab binaries instead of mpv")
     args = parser.parse_args()
@@ -131,7 +136,11 @@ if __name__ == "__main__":
         parser.error("identical binaries, rebuild the candidate")
     args.mpv, args.ao = "mpv", "pulse"
     args.threads = args.memory = False
-    args.audio = args.audio_output = True
+    args.lifecycle = args.video
+    args.unmounted = args.software_vulkan = False
+    args.vo, args.hwdec = "x11", "no"
+    args.audio_output = True
+    args.audio = not args.video
     reference = mono(subprocess.check_output(["ffmpeg", "-v", "error", "-i", compare.CLIP,
                       "-vn", "-t", "12", "-ac", "2", "-ar", "48000", "-f", "s16le", "-"]))
     before = args.lab

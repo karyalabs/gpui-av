@@ -104,7 +104,11 @@ def sample(proc, ipc, args, started):
     audio = args.audio
     wait_for(lambda: not ipc.get("idle-active") and ipc.restarts > 0)
     first = time.monotonic()
-    time.sleep(3)
+    timed_video = not audio and getattr(args, "audio_output", False)
+    if timed_video:
+        wait_for(lambda: (ipc.get("time-pos") or 0) >= 3)
+    else:
+        time.sleep(3)
     details = {"audio": audio, "ao": ipc.get("current-ao"),
                "version": ipc.get("mpv-version")}
     if args.ao != "auto" and details["ao"] != args.ao:
@@ -117,6 +121,8 @@ def sample(proc, ipc, args, started):
     counters = [] if audio else ["frame-drop-count", "decoder-frame-drop-count"]
     before = {k: ipc.get(k) for k in counters}
     position = ipc.get("time-pos")
+    if timed_video:
+        details["start_picture_ns"] = round(position * 1e9)
     start_cpu = cpu(proc)
     start = time.monotonic()
     if args.threads:
@@ -195,7 +201,7 @@ def mpv(args):
         path = str(Path(tmp) / "ipc")
         if os.name == "nt":
             path = r"\\.\pipe\gpui-av-" + Path(tmp).name
-        mute = "no" if args.audio and getattr(args, "audio_output", False) else "yes"
+        mute = "no" if getattr(args, "audio_output", False) else "yes"
         command = [args.mpv, "--no-config", "--no-terminal", "--mute=" + mute,
                    "--idle=yes", "--input-ipc-server=" + path]
         if args.ao != "auto":
@@ -236,7 +242,10 @@ def gpui(args):
         else:
             command.append("--probe-audio" if getattr(args, "probe_audio", False) else "--audio")
     elif not args.unmounted:
-        command.append("--lifecycle" if args.lifecycle else "--controls")
+        if getattr(args, "audio_output", False):
+            command.append("--lifecycle-with-sound")
+        else:
+            command.append("--lifecycle" if args.lifecycle else "--controls")
     env = dict(os.environ, GPUI_AV_MEMORY="1") if getattr(args, "memory", False) else None
     if getattr(args, "threads", False):
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env) as process:
