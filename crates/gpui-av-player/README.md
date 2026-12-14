@@ -78,7 +78,10 @@ The player keeps its media information and final statistics. Create a
 new player to reopen the source. Use `pause()` for a resumable stop.
 Hosts matching every playback state need to handle the new
 `PlaybackState::Closed` variant.
-Scrolling a row out of view leaves audio running until you call `close`.
+Scrolling a row out of view leaves playback running. The timeline
+timer stops when the controls are fully clipped or removed from layout,
+even if the host retains the view. It resumes when the controls return
+and video frames are not already updating the timeline.
 See the [runnable attachment list](examples/attachments.rs).
 
 For a single embedded player, create one view on demand.
