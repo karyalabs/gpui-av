@@ -59,7 +59,7 @@ def pactl(kind):
     return json.loads(subprocess.check_output(["pactl", "-f", "json", "list", kind], timeout=20))
 
 
-def monitor(service, capture):
+def monitor(service, capture, snapshot=None):
     time.sleep(4)
     inputs = pactl("sink-inputs")
     if len(inputs) != 1 or inputs[0]["mute"] or inputs[0]["corked"]:
@@ -68,14 +68,19 @@ def monitor(service, capture):
     if player.ppid() != os.getpid():
         raise RuntimeError("unexpected audio client")
     procs = dict(player=player, service=service, capture=capture)
+    first = snapshot(player.pid) if snapshot else None
     before = {name: compare.cpu(p) for name, p in procs.items()}
     start = time.monotonic()
     time.sleep(8)
     elapsed = time.monotonic() - start
     costs = {name: 100 * (compare.cpu(p) - before[name]) / elapsed for name, p in procs.items()}
     costs["player_and_service"] = costs["player"] + costs["service"]
-    return dict(cpu=costs, service_mib=service.memory_info().rss / 1048576,
-                stream=inputs[0]["sample_specification"])
+    last = snapshot(player.pid) if snapshot else None
+    result = dict(cpu=costs, service_mib=service.memory_info().rss / 1048576,
+                  stream=inputs[0]["sample_specification"])
+    if snapshot:
+        result["snapshots"] = (first, last)
+    return result
 
 
 def mono(data):
@@ -100,13 +105,13 @@ def match(reference, capture, second):
     return dict(second=second, offset_samples=best-RATE, correlation=float(scores[best]))
 
 
-def run(args, service, player, reference):
+def run(args, service, player, reference, *, snapshot=None):
     with tempfile.TemporaryFile() as pcm, ThreadPoolExecutor(1) as workers:
         capture = subprocess.Popen(["parec", "--device=lab.monitor", "--format=s16le",
                                     "--rate=48000", "--channels=2", "--latency-msec=50"], stdout=pcm)
         try:
             compare.wait_for(lambda: len(pactl("source-outputs")) == 1)
-            sample = workers.submit(monitor, service, psutil.Process(capture.pid))
+            sample = workers.submit(monitor, service, psutil.Process(capture.pid), snapshot)
             row = player(args)
             row["monitor"] = sample.result()
         finally:

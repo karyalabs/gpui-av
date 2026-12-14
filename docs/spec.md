@@ -345,6 +345,14 @@ Work in this order. Close an item with linked measurements or tests.
    foreground mark. All ten came from three of twelve sessions.
    Keep one pending picture. Compare scheduling and render times
    under controlled load before increasing queue depth.
+   [E57](../experiments/e57-workers/) compared default Mesa software
+   rendering with one LLVMpipe worker per pool. CPU fell in all eight
+   pairs (36.47% → 29.06%), RSS moved from 167.07 to 166.84 MiB
+   and reported losses fell from 12 to 4. Worker CPU fell by 461 ms
+   per eight seconds. Seek p95 rose in six pairs. Keep this setting
+   diagnostic only. Preserve host policy and the default CPU target.
+   In four more pairs, mpv x11 used 18.85% CPU and 80.92 MiB
+   against gpui-av at 29.38% and 166.63 MiB with this setting.
    One default E27 rerun produced 148 audio metadata diagnostics
    during audio-only playback. Keep track switching under test.
 4. [ ] Test integrated and discrete GPU decode, mismatched adapters and
