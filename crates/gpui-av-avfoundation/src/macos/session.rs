@@ -631,35 +631,61 @@ impl Inner {
             let frames = ((now - previous).as_secs_f64() / frame.as_secs_f64()).round() as u64;
             return frames.saturating_sub(1);
         };
-        // SAFETY: cursor calls on a loaded track, on the main thread.
-        unsafe {
-            let cursor = match self.cursor.take() {
-                Some(cursor) => cursor,
-                None => match track.makeSampleCursorWithPresentationTimeStamp(cm_time(previous)) {
-                    Some(cursor) => cursor,
-                    None => return 0,
+        // The output reports player time. A sample cursor uses media time,
+        // which can start later (e.g. two frames of H.264 reordering).
+        // Map both ends through the track's edit list before stepping.
+        let mut cursor = self.cursor.take();
+        // SAFETY: the local track is loaded and read on the main thread.
+        #[allow(deprecated)]
+        let skipped = unsafe {
+            skipped_samples(
+                previous,
+                now,
+                |time| info::duration(track.samplePresentationTimeForTrackTime(cm_time(time))),
+                |start| {
+                    if cursor.is_none() {
+                        cursor = track.makeSampleCursorWithPresentationTimeStamp(cm_time(start));
+                    }
+                    let cursor = cursor.as_ref()?;
+                    if cursor.stepInPresentationOrderByCount(1) != 1 {
+                        return None;
+                    }
+                    info::duration(cursor.presentationTimeStamp())
                 },
-            };
-            let mut skipped = 0;
-            // Bounded, in case the times never meet (a damaged index).
-            for _ in 0..10_000 {
-                if cursor.stepInPresentationOrderByCount(1) != 1 {
-                    break;
-                }
-                let Some(at) = info::duration(cursor.presentationTimeStamp()) else {
-                    break;
-                };
-                if at + SAME_FRAME >= now {
-                    break;
-                }
-                if at > previous + SAME_FRAME {
-                    skipped += 1;
-                }
-            }
-            self.cursor = Some(cursor);
-            skipped
+            )
+        };
+        if skipped.is_some() {
+            self.cursor = cursor;
+        }
+        skipped.unwrap_or_default()
+    }
+}
+
+/// Count samples strictly between two displayed frames. On a discontinuity
+/// or unreadable sample, discard the cursor and start fresh next frame.
+fn skipped_samples(
+    previous: Duration,
+    now: Duration,
+    media_time: impl Fn(Duration) -> Option<Duration>,
+    mut next: impl FnMut(Duration) -> Option<Duration>,
+) -> Option<u64> {
+    let previous = media_time(previous)?;
+    let now = media_time(now)?;
+    if now <= previous {
+        return None;
+    }
+    let mut skipped = 0;
+    // Bounded in case of a damaged index.
+    for _ in 0..10_000 {
+        let at = next(previous)?;
+        if at + SAME_FRAME >= now {
+            return Some(skipped);
+        }
+        if at > previous + SAME_FRAME {
+            skipped += 1;
         }
     }
+    None
 }
 
 impl Session for AvSession {
@@ -794,6 +820,41 @@ impl Drop for AvSession {
             }
             inner.legible.detach(&inner.item);
             inner.player.replaceCurrentItemWithPlayerItem(None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_the_first_skips_with_an_edit_list_offset() {
+        let frame = |n: u64| Duration::from_secs_f64(n as f64 / 60.0);
+        let media_time = |time: Duration| Some(time + frame(2));
+        let mut samples = [3, 4, 5, 6, 7].into_iter().map(frame);
+        for (from, to, expected) in [(0, 1, 0), (1, 3, 1), (3, 5, 1)] {
+            let count = skipped_samples(frame(from), frame(to), media_time, |start| {
+                assert!(start.abs_diff(frame(from + 2)) < SAME_FRAME);
+                samples.next()
+            });
+            assert_eq!(count, Some(expected));
+        }
+    }
+
+    #[test]
+    fn an_unmapped_or_backwards_edit_does_not_advance_the_cursor() {
+        let one = Duration::from_secs(1);
+        for end in [None, Some(Duration::ZERO)] {
+            assert_eq!(
+                skipped_samples(
+                    one,
+                    one * 2,
+                    |t| if t == one { Some(one) } else { end },
+                    |_| panic!("no continuous media interval")
+                ),
+                None
+            );
         }
     }
 }
