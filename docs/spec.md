@@ -115,8 +115,12 @@ teardown. Neither media file remained open at shutdown.
 Still open for gates 3 and 5 are physical sound and lip sync, native
 Windows audio, longer macOS and Windows lifecycle runs and the remaining
 [device checks](desktop-release.md#device-checks). Windows CI used the
-GStreamer WAV fallback. Keep the [mixed-rate GStreamer 1.26 issue](https://github.com/karyalabs/gpui-av/pull/89)
-open until the fix lands.
+GStreamer WAV fallback. [The local mixed-rate fix](https://github.com/karyalabs/gpui-av/pull/89)
+landed in `b6a5517`. Linux CI now [checks decoded tones](desktop-release.md#decoded-audio-after-switching).
+Keep audible continuity, concurrent seek and network switching open.
+The desktop workflow exercises 250 lifecycle cycles on macOS and Windows.
+These checks cover muted playback and entity release. Physical output
+and native allocation checks remain separate.
 
 The [Linux sound server check](desktop-release.md#linux-sound-server-check)
 measured 2896.5 RMS at full volume and 1448.2 at half on a 16-bit

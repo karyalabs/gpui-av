@@ -16,12 +16,9 @@ ffmpeg -nostdin -loglevel error -i "$GPUI_AV_CLIP" -i "$fixtures/caption.srt" \
     -t 8 -map 0:v:0 -map 0:a:0 -map 1:s:0 -c copy "$GPUI_AV_CAPTION_CLIP"
 
 # The isolated mixed-rate test requires its own generated tone fixture.
-if [[ -f experiments/e30-audio/fixture.sh ]]; then
-    TMPDIR="$fixtures" sh experiments/e30-audio/fixture.sh >"$fixtures/tones-path"
-    export GPUI_AV_TONES GPUI_AV_FIRST=1 GPUI_AV_SWITCH_MS=1000
-    GPUI_AV_TONES=$(cat "$fixtures/tones-path")
-    unset GPUI_AV_PCM_FD GPUI_AV_WITH_VIDEO
-fi
+export GPUI_AV_TONES GPUI_AV_FIRST=1 GPUI_AV_SWITCH_MS=1000
+GPUI_AV_TONES=$(TMPDIR="$fixtures" sh experiments/e30-audio/fixture.sh)
+unset GPUI_AV_PCM_FD GPUI_AV_WITH_VIDEO
 # Bound the decoder process independently of compilation. A plugin can
 # block in a native call where the Rust polling deadline cannot run.
 host=$(rustc -vV | sed -n 's/^host: //p')
@@ -33,3 +30,11 @@ run_decoder() {
 run_decoder -p gpui-av-gstreamer --lib session::tests:: -- --include-ignored --test-threads=1
 run_decoder -p gpui-av-gstreamer --lib soup::tests:: -- --include-ignored --test-threads=1
 run_decoder -p gpui-av-player --lib audio_plays_and_seeks_without_a_window -- --ignored
+
+# The selected index alone did not catch #89. Inspect decoded samples
+# before and after the switch and across a loop using the E30 harness.
+cargo test --locked -p gpui-av-gstreamer --lib --no-run --message-format=json >"$fixtures/build.jsonl"
+binary=$(python3 -c 'import json, sys
+print(next(r["executable"] for r in map(json.loads, sys.stdin)
+           if r.get("executable") and r["target"]["name"] == "gpui_av_gstreamer"))' <"$fixtures/build.jsonl")
+python3 experiments/e30-audio/check.py --verify "$binary" "$GPUI_AV_TONES"
