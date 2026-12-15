@@ -192,8 +192,10 @@ output or the precise length of a switch interruption.
 
 Run `"$bin/desktop-smoke" lifecycle "$clip" voice.wav` in one process.
 Each cycle opens a missing file, then video and standalone audio.
-The default is ten cycles. To reproduce the longer macOS and Windows
-CI run, set `GPUI_AV_CYCLES=250` in the environment.
+The default and routine pull request checks use ten cycles. For the
+extended release check, start the Desktop consumer workflow manually
+in GitHub Actions. It runs 250 cycles on each desktop platform. To run
+the same check locally, set `GPUI_AV_CYCLES=250` in the environment.
 The host rotates between closing during seek, closing immediately after
 play and dropping the last handle during seek. Retained handles must stay
 closed, failures must keep their error and every weak handle must expire.
