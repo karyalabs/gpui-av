@@ -163,7 +163,12 @@ The [Linux sound server check](desktop-release.md#linux-sound-server-check)
 measured 2896.5 RMS at full volume and 1448.2 at half on a 16-bit
 PulseAudio monitor. Mute, pause and close each measured zero. Restoring
 sound recovered the voice tone and switching to video replaced it with
-the expected second tone. The test keeps both player handles alive.
+the expected second tone. A further check on the packaged Linux consumer based
+on `84aa681` detected both tones together, isolated each player during
+mute or close, and measured zero after the final close. This covers
+settled output on one virtual sink. The [native audio transport check](desktop-release.md#native-audio-transport)
+passed there with GStreamer. Run it on a Windows audio endpoint to
+distinguish Media Foundation playback from fallback.
 The [virtual display check](desktop-release.md#picture-and-sound-cues)
 detected all seven picture and sound pairs both continuously and with
 a two-second pause. The physical device checks remain open.
