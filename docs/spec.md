@@ -4,6 +4,16 @@
 of record. Update the checklist in the same PR as the work it describes.
 gpui-av is a Karya Labs community library for GPUI.
 
+## Verification scope
+
+Use [routine verification](desktop-release.md#routine-verification) for
+each change. Target under three minutes locally on a warm cache. Select
+tests by changed files and combine their coverage for a pull request.
+Keep the ten-cycle lifecycle check for affected playback paths. Run the
+250-cycle desktop matrix by hand. The [60-minute soak](desktop-release.md#optional-sustained-playback)
+is opt-in for endurance investigations. Preserve the tested revision,
+duration and limits of earlier evidence when relying on it.
+
 ## Release checklist
 
 A GPUI application should be able to play a video or a voice note with
@@ -122,8 +132,26 @@ verified 32/32 decoded audio windows in eight switch cases with no
 critical diagnostics. [Matty’s preview branch](https://github.com/karyalabs/matty/commit/d67793ac7adb6c3e4f54cf10622e035b7cd1a282)
 now pins the merged backend. Its seeded-server run above used the earlier pin.
 
-Still open for gates 3 and 5 are physical sound and lip sync, native
-Windows audio, sustained rendering and the remaining
+The [2026-12-15 Mac run](desktop-release.md#macos-device-run-2026-12-15)
+at `dc302a9` confirmed audible standalone playback, clean stop, matched
+flash/beep cues before and after resume and visible speech sync by eye
+and ear. The 250-cycle heap check found zero native players or items
+after 750 GPUI entities expired. In [E68](../experiments/e68-macos-playback/README.md)
+a muted AVFoundation surface played for 3,615 seconds on a 60 Hz virtual
+display. Peak footprint was 318.19 MiB and all 722 samples had eight
+file descriptors. No 250 ms stall was observed. Frame-to-clock drift
+peaked at 19.40 ms. Before the counter fix, the 60 s tier A bench
+reported 0.98% skipped and the longer run reported 1.88%. Both
+figures may undercount. AVFoundation's sample
+cursor uses media time. Convert the player timestamps through the
+track's edit list before counting skipped samples. A post-fix lifecycle
+run failed during a Bluetooth output change. The 250-cycle retry
+passed. Route changes still need a controlled test. The corrected
+short runs met frame and drift targets, with startup above 300 ms.
+See E68 for the comparison and open performance questions.
+
+Gates 3 and 5 remain open for sustained frame delivery, native Windows
+audio, physical checks on the other desktops and remaining
 [device checks](desktop-release.md#device-checks). [The local mixed-rate fix](https://github.com/karyalabs/gpui-av/pull/89)
 landed in `b6a5517`. Linux CI now [checks decoded tones](desktop-release.md#decoded-audio-after-switching).
 Keep audible continuity, concurrent seek and network switching open.
@@ -713,8 +741,8 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   needs our own `IMFByteStream`. Not reported yet: dropped frames,
   colour, rotation. Zero-copy (a D3D11 texture shared with GPUI's
   renderer) is the later step, as E5 is for Linux. Its tests run on a
-  Windows runner in GitHub Actions when this crate or `gpui-av-remux`
-  changes, or by hand (`.github/workflows/windows.yml`), never as part of
+  Windows runner in GitHub Actions for changes to the backend,
+  shared dependencies or fixtures, or by hand (`.github/workflows/windows.yml`), never as part of
   `ci` and never blocking a merge. While the repository was private these
   runs used up the plan's included minutes (2026-11-16); it is public now,
   so hosted runners cost none.
@@ -1171,12 +1199,11 @@ adjust them, in this file.
    and accepted for the POC: GPUI content cannot draw over the video.
 10. **One app.** The lab's player view is one piece of code with no
     platform `cfg` in it; only backend selection differs per target.
-11. **CI.** The workspace builds and its tests pass on macOS and for
-    `wasm32-unknown-unknown`, against a pinned gpui-pre snapshot. While
-    the crate is early (Arya, 2026-11-13), CI only checks formatting and
-    that the workspace compiles on Linux; the macOS tests and the web
-    build are run locally before a merge. Heavier CI comes back once
-    there is more to protect.
+11. **CI.** Keep the required `ci` check on every pull request. Run
+    formatting and affected Rust tests for code changes, with a Linux
+    workspace check for core or workspace-wide changes. Desktop consumer
+    selects native and packaged checks by OS and scenario. Verify browser
+    behavior separately on the pinned GPUI snapshot.
 
 The POC is done (2026-11-13): E1 and E3 are marked done, L0 is marked
 done for tier A, and the next milestone is Linux (E2). Gaps carried

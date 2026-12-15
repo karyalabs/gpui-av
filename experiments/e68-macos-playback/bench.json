@@ -1,0 +1,69 @@
+{
+  "os": "macos",
+  "arch": "aarch64",
+  "started_unix": 1797319658,
+  "passed": 1,
+  "failed": 0,
+  "results": [
+    {
+      "clip": "h264-1920x1080-60fps.mp4",
+      "requested_backend": "avfoundation",
+      "initial_backend": "avfoundation",
+      "backend": "avfoundation",
+      "presenter": "surface",
+      "outcome": "played",
+      "timeout_phase": null,
+      "startup_ms": 223.71,
+      "error": null,
+      "pass": true,
+      "problems": [],
+      "time_to_first_frame_ms": 223.71,
+      "seek_ms": 116.76,
+      "played_seconds": 59.51,
+      "frames_presented": 3526,
+      "frames_dropped": 35,
+      "dropped_percent": 0.98,
+      "video_fps": 59.25,
+      "window_fps": 60.24,
+      "max_drift_ms": 18.6,
+      "cpu_percent": 33.73,
+      "memory_mb": 93.3,
+      "reported": {
+        "duration": 60.0,
+        "width": 1920,
+        "height": 1080,
+        "rotation": 0,
+        "has_video": true,
+        "has_audio": true,
+        "color_range": "limited",
+        "color_matrix": "bt709",
+        "transfer": "sdr"
+      },
+      "expected": {
+        "file": "h264-1920x1080-60fps.mp4",
+        "expect": "plays",
+        "width": 1920,
+        "height": 1080,
+        "rotation": 0,
+        "fps": 60.0,
+        "duration": 60.0,
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "color_range": "limited",
+        "color_matrix": "bt709",
+        "color_transfer": "sdr",
+        "play_seconds": 60.0
+      },
+      "checks": {
+        "size": true,
+        "rotation": true,
+        "duration": true,
+        "tracks": true,
+        "track_list": null,
+        "color_range": true,
+        "color_matrix": true,
+        "color_transfer": true
+      }
+    }
+  ]
+}

@@ -1,17 +1,9 @@
-# The Windows backend on a real Windows machine. Not part of `ci`: it runs
-# when the Windows backend or the remuxer it uses changes, or by hand
-# (Actions, "Windows", "Run workflow"), and nothing waits for it to merge.
-# The repository is public, so hosted runners cost no minutes. It plays
-# clips that ffmpeg makes on the runner; no video is committed.
+# Called by Desktop consumer for native Windows changes. Benchmarks are manual.
 name: Windows
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "crates/gpui-av-mediafoundation/**"
-      - "crates/gpui-av-remux/**"
-      - ".github/workflows/windows.yml"
+  workflow_call:
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -45,41 +37,48 @@ jobs:
       - name: The lab's bench, in a window
         # A hosted runner's desktop may not give GPUI a window; the result
         # is kept either way.
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         shell: bash
         run: |
           cargo run --locked --release -p gpui-av-lab -- \
             --bench corpus/tier-a.json --clips clips --backend mediafoundation --out bench-windows.json
       - name: Make the tier B clips
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         shell: bash
         run: scripts/make-tier-b.sh clips-b
       - name: The lab's bench on tier B, for the coverage table
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         shell: bash
         run: |
           cargo run --locked --release -p gpui-av-lab -- \
             --bench corpus/tier-b.json --clips clips-b --backend mediafoundation --out bench-windows-b.json
       - name: GStreamer, for the fallback after Media Foundation
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: choco install gstreamer -y --no-progress
       - name: Where GStreamer went
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         shell: bash
         run: |
-          ls "/c/Program Files/gstreamer/1.0/msvc_x86_64/bin" | grep -c dll || true
-          ls "/c/Program Files/gstreamer/1.0/msvc_x86_64/lib/gstreamer-1.0" | grep -E "libav|vpx|dav1d|aom|opus|matroska|isomp4" || true
+          find "/c/Program Files/gstreamer/1.0/msvc_x86_64/bin" -name '*.dll' | wc -l
+          find "/c/Program Files/gstreamer/1.0/msvc_x86_64/lib/gstreamer-1.0" -name '*.dll' | grep -E "libav|vpx|dav1d|aom|opus|matroska|isomp4" || true
       - name: The lab's bench on tier B through the fallback
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         shell: bash
         run: |
           cargo run --locked --release -p gpui-av-lab -- \
             --bench corpus/tier-b.json --clips clips-b --backend fallback --out bench-windows-b-fallback.json
       - name: Compare first VP9 open, retry and fresh process after tier B
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: python experiments/e60-fallback/probe.py target/release/gpui-av-lab.exe
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         with:
           name: bench-windows
           path: bench-windows*.json
