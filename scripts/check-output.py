@@ -34,17 +34,26 @@ def check(phase, samples, reference):
             raise RuntimeError(f"unexpected audio during {phase}")
         return
     # Adapted from Karya Labs’ E30 tone check (MIT, linked in desktop-release.md).
-    # Project onto the expected tone. An old voice still playing during
-    # the movie would put significant energy outside that frequency.
-    hz = 640 if phase == "movie" else 320
-    angle = math.tau * hz / RATE
-    power = sum(sum(x*f(angle*i) for i, x in enumerate(samples))**2
-                for f in (math.sin, math.cos)) * 2 / len(samples)**2
+    # Each 250 ms window contains an integer number of both tone periods.
+    def tone_power(hz):
+        angle = math.tau * hz / RATE
+        return sum(sum(x*f(angle*i) for i, x in enumerate(samples))**2
+                   for f in (math.sin, math.cos)) * 2 / len(samples)**2
+
+    voice, movie = tone_power(320), tone_power(640)
+    if phase in ("both", "both_again"):
+        # A dominant player must not mask a missing or attenuated peer.
+        for power in (voice, movie):
+            if not 0.85 * reference <= math.sqrt(power) <= 1.15 * reference:
+                raise RuntimeError(f"incorrect concurrent levels during {phase}")
+        power = voice + movie
+    else:
+        power = movie if phase in ("movie", "movie_only") else voice
     if rms < 100 or power < 0.9 * rms**2:
-        raise RuntimeError(f"missing or mixed tone during {phase}")
+        raise RuntimeError(f"missing or unexpected tone during {phase}")
     if phase == "half" and not 0.45 < rms / reference < 0.55:
         raise RuntimeError("volume did not halve the signal")
-    if phase in ("unmute", "resume") and not 0.95 < rms / reference < 1.05:
+    if phase in ("unmute", "resume", "voice_only", "movie_only") and not 0.95 < rms / reference < 1.05:
         raise RuntimeError(f"level did not recover after {phase}")
     return rms
 
@@ -62,7 +71,8 @@ def measure(root, env):
             if output.stat().st_size > 0:
                 break
             time.sleep(0.05)
-        phases = ["voice", "half", "mute", "unmute", "pause", "resume", "movie", "close"]
+        phases = ["voice", "half", "mute", "unmute", "pause", "resume", "movie",
+                  "both", "voice_only", "both_again", "movie_only", "close"]
         reference = None
         with running(["timeout", "45", binary, "monitor", root / "voice.wav", root / "movie.mp4"],
                      env, stdout=subprocess.PIPE, text=True) as player, output.open("rb") as data:
@@ -89,7 +99,7 @@ def main(root):
     subprocess.run(ff + ["-f", "lavfi", "-i", "sine=frequency=320:duration=20",
                          root / "voice.wav"], check=True)
     subprocess.run(ff + ["-i", "clips/real/Big Buck Bunny.mp4", "-f", "lavfi",
-                         "-i", "sine=frequency=640:duration=8", "-t", "8",
+                         "-i", "sine=frequency=640:duration=20", "-t", "20",
                          "-map", "0:v:0", "-map", "1:a", "-c:v", "copy",
                          "-c:a", "aac", root / "movie.mp4"], check=True)
     subprocess.run(["gst-inspect-1.0", "pulsesink"], check=True, stdout=subprocess.DEVNULL)

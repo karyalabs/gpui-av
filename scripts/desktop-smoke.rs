@@ -254,7 +254,7 @@ async fn monitor_output(cx: &mut AsyncApp, voice: std::path::PathBuf, movie: std
             .await;
         println!("sample {phase}");
     }
-    let first = cx.update(|cx| audio_player(Source::file(voice), cx));
+    let first = cx.update(|cx| audio_player(Source::file(voice.clone()), cx));
     first.update(cx, |p, cx| {
         p.set_volume(1.0, cx);
         p.play();
@@ -285,9 +285,23 @@ async fn monitor_output(cx: &mut AsyncApp, voice: std::path::PathBuf, movie: std
     })
     .await;
     sample(cx, "movie").await;
+    // Keep the movie running while a new voice starts and stops independently.
+    let third = cx.update(|cx| audio_player(Source::file(voice), cx));
+    third.update(cx, |p, _| p.play());
+    wait_for(cx, &third, "concurrent voice", |p| {
+        p.position() > Duration::from_millis(200)
+    })
+    .await;
+    sample(cx, "both").await;
+    second.update(cx, |p, cx| p.set_muted(true, cx));
+    sample(cx, "voice_only").await;
+    second.update(cx, |p, cx| p.set_muted(false, cx));
+    sample(cx, "both_again").await;
+    third.update(cx, |p, cx| p.close(cx));
+    sample(cx, "movie_only").await;
     second.update(cx, |p, cx| p.close(cx));
     sample(cx, "close").await;
-    for player in [&first, &second] {
+    for player in [&first, &second, &third] {
         player.read_with(cx, |p, _| assert_eq!(p.state(), &PlaybackState::Closed));
     }
 }
@@ -296,8 +310,9 @@ fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let mode = args
         .next()
-        .expect("video, audio, tracks, lifecycle, monitor, http, cancel or denied");
-    let audio = mode == "audio";
+        .expect("video, audio, device-audio, tracks, lifecycle, monitor, http, cancel or denied");
+    let device = mode == "device-audio";
+    let audio = mode == "audio" || device;
     let denied = mode == "denied";
     let passed = Rc::new(Cell::new(false));
     let done = passed.clone();
@@ -356,7 +371,7 @@ fn main() -> ExitCode {
         });
         player.update(cx, |p, cx| {
             p.set_volume(0.25, cx);
-            p.set_muted(true, cx);
+            p.set_muted(!device, cx);
             p.play();
         });
         cx.spawn(async move |cx| {
@@ -401,7 +416,19 @@ fn main() -> ExitCode {
                 p.state() == &PlaybackState::Playing && p.position() > Duration::from_millis(200)
             })
             .await;
+            let check_device = |p: &VideoPlayer| {
+                if device {
+                    let expected = match std::env::consts::OS {
+                        "windows" => "mediafoundation",
+                        "macos" => "avfoundation",
+                        "linux" => "gstreamer",
+                        os => panic!("unknown desktop backend for {os}"),
+                    };
+                    assert_eq!(p.backend_name(), expected, "unexpected audio backend");
+                }
+            };
             let duration = player.update(cx, |p, _| {
+                check_device(p);
                 println!(
                     "backend={} audio_only={} info={:?}",
                     p.backend_name(),
@@ -411,7 +438,7 @@ fn main() -> ExitCode {
                 assert_eq!(p.is_audio_only(), audio);
                 assert_eq!(p.info().has_video, !audio);
                 assert_eq!(p.info().has_audio, Some(true));
-                assert!(p.muted());
+                assert_eq!(p.muted(), !device);
                 assert_eq!(p.volume(), 0.25);
                 p.pause();
                 p.duration().expect("local file duration")
@@ -447,6 +474,7 @@ fn main() -> ExitCode {
             });
             wait_for(cx, &player, "end", |p| p.state() == &PlaybackState::Ended).await;
             player.update(cx, |p, cx| {
+                check_device(p);
                 p.close(cx);
                 assert_eq!(p.state(), &PlaybackState::Closed);
             });

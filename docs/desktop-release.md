@@ -335,6 +335,12 @@ The fixture uses the Big Buck Bunny video credited above with a generated
 640 Hz tone and a separate 320 Hz WAV. The frequency check adapts the
 [decoded tone test](https://github.com/karyalabs/gpui-av/blob/9d40e51bbd01b4f6c07d2c034a55d60ba2f9f3d3/experiments/e30-audio/check.py)
 from Karya Labs’ gpui-av audio switching work ([MIT](../LICENSE)).
+After replacing the voice with the movie, the test starts another voice
+alongside the movie. Both tones must be present at full level (within
+15% of the reference amplitude). Muting the movie must leave the voice
+playing. Unmuting must restore both tones. Closing the voice must leave
+the movie playing. Closing the last player must silence the monitor.
+All three handles stay alive until the final check.
 The temporary files and sound server are removed after the run.
 
 ## Picture and sound cues
@@ -381,6 +387,28 @@ gaps up to 243 ms. The smaller probe did not reproduce that offset.
 
 These are single runs. Capture buffering, software rendering and scheduling
 affect the observations. They cannot establish speaker or panel timing.
+
+## Native audio transport
+
+With the packaged consumer and eight-second PCM WAV above, set a comfortable
+listening level before running this **audible** check. It starts at 25%
+player volume, pauses, seeks near the end, resumes, loops once and closes.
+The normal CI command `audio` stays muted and permits fallback.
+
+```sh
+target/debug/desktop-smoke device-audio voice.wav
+```
+
+On Windows use `target\debug\desktop-smoke.exe device-audio voice.wav`
+in PowerShell. This mode checks the backend during playback and at the
+end. Windows requires `mediafoundation`, macOS requires `avfoundation`
+and Linux requires `gstreamer`. Record the backend line and exit status.
+An exit code of zero verifies transport only. Separately confirm sound,
+the loop and silence on exit. For Windows Server over Remote Desktop,
+check that Media Foundation is installed and that the session has a
+playback endpoint. Select **Play on this computer** in the client's remote
+audio settings before connecting. Record redirected audio separately
+from local speaker tests. Remote buffering can affect timing.
 
 ## Device checks
 
