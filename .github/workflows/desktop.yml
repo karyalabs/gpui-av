@@ -13,6 +13,8 @@ on:
       - "scripts/check-network.py"
       - "scripts/check-output.py"
       - "scripts/check-linux.sh"
+      - "experiments/e30-audio/check.py"
+      - "experiments/e30-audio/fixture.sh"
       - "scripts/make-desktop-tracks.sh"
       - "scripts/serve.py"
 
@@ -95,7 +97,10 @@ jobs:
           target/debug/desktop-smoke tracks tracks.mp4
       - name: Repeated failure, recovery, switching and teardown
         if: "!cancelled() && steps.fixtures.outcome == 'success'"
-        timeout-minutes: 4
+        timeout-minutes: 25
+        env:
+          # Extended release checks run via the Actions tab. Keep PRs short.
+          GPUI_AV_CYCLES: ${{ github.event_name == 'workflow_dispatch' && '250' || '10' }}
         shell: bash
         run: target/debug/desktop-smoke lifecycle 'clips/real/Big Buck Bunny.mp4' voice.wav
 

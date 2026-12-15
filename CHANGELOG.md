@@ -20,6 +20,10 @@ and commit the application's lockfile.
   AVFoundation can release the playback item. Open players on the main
   thread. A fully covered GPUI window can keep playing audio while
   drawing pauses until the window becomes visible again.
+- On local GStreamer playback, switching between audio tracks with
+  different sample rates now flushes queued samples before activating
+  the new input. Network streams and switches during pending seeks
+  keep the regular playbin path.
 - Windows handles paused seeks and looping before the first paint and
   checks local MP4 media boxes for explicit overruns. Standalone audio
   can use the GStreamer fallback when native output is unavailable.

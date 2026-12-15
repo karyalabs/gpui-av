@@ -83,7 +83,7 @@ at the player boundary. It does not require a native network operation to
 stop immediately. Linux additionally tested stalled headers and body reads.
 Live and adaptive stream switching remain unverified.
 
-Gate 6 covers the packaged host above, the [Matty pin](https://github.com/karyalabs/matty/blob/5510f673d9de7021d0e1981a6c725eebf48b9a69/docs/PINS.md#desktop-attachment-playback-check),
+Gate 6 covers the packaged host above, the [Matty pin](https://github.com/karyalabs/matty/blob/d67793ac7adb6c3e4f54cf10622e035b7cd1a282/docs/PINS.md#desktop-attachment-playback-check),
 [offline steps](desktop-release.md#build-a-consumer-from-the-packages),
 [system requirements](../README.md#desktop-prerequisites), version and
 license checks, CI and [candidate release notes](../CHANGELOG.md).
@@ -112,11 +112,24 @@ sign-out. The [Linux lifecycle run](desktop-release.md#extended-linux-lifecycle-
 released 3,000 players over 1,000 cycles of failure, recovery and
 teardown. Neither media file remained open at shutdown.
 
+After [#89](https://github.com/karyalabs/gpui-av/pull/89), the
+[macOS](https://github.com/karyalabs/gpui-av/actions/runs/49444682959/job/152202652385)
+and [Windows](https://github.com/karyalabs/gpui-av/actions/runs/49444682959/job/152202652889)
+packaged hosts each released 750/750 players over 250 cycles. Windows
+used Media Foundation for video and the GStreamer fallback for WAV.
+The [Linux job](https://github.com/karyalabs/gpui-av/actions/runs/49444682959/job/152202652981)
+verified 32/32 decoded audio windows in eight switch cases with no
+critical diagnostics. [Matty’s preview branch](https://github.com/karyalabs/matty/commit/d67793ac7adb6c3e4f54cf10622e035b7cd1a282)
+now pins the merged backend. Its seeded-server run above used the earlier pin.
+
 Still open for gates 3 and 5 are physical sound and lip sync, native
-Windows audio, longer macOS and Windows lifecycle runs and the remaining
-[device checks](desktop-release.md#device-checks). Windows CI used the
-GStreamer WAV fallback. Keep the [mixed-rate GStreamer 1.26 issue](https://github.com/karyalabs/gpui-av/pull/89)
-open until the fix lands.
+Windows audio, sustained rendering and the remaining
+[device checks](desktop-release.md#device-checks). [The local mixed-rate fix](https://github.com/karyalabs/gpui-av/pull/89)
+landed in `b6a5517`. Linux CI now [checks decoded tones](desktop-release.md#decoded-audio-after-switching).
+Keep audible continuity, concurrent seek and network switching open.
+Manual Desktop consumer runs exercise 250 lifecycle cycles per platform.
+Routine pull requests use ten. These checks cover muted playback and
+entity release. Physical output and native allocation checks remain separate.
 
 The [Linux sound server check](desktop-release.md#linux-sound-server-check)
 measured 2896.5 RMS at full volume and 1448.2 at half on a 16-bit

@@ -70,6 +70,15 @@ def run(binary, clip, first, switch, video):
 if __name__ == "__main__":
     if sys.argv[1] == "--one":
         print(json.dumps(run(Path(sys.argv[2]), Path(sys.argv[3]), *map(int, sys.argv[4:]))))
+    elif sys.argv[1] == "--verify":
+        binary, clip = sys.argv[2:]
+        for config in itertools.product((0, 1), (0, 1000), (0, 1)):
+            result = json.loads(subprocess.check_output(
+                [sys.executable, __file__, "--one", binary, clip, *map(str, config)]))
+            print(json.dumps(result), flush=True)
+            if result["critical"] or result["expected"] != result["actual"]:
+                sys.exit(f"Incorrect decoded audio or critical diagnostic for {config}")
+        print("Verified 32 decoded tone windows in 8 mixed-rate switch cases")
     else:
         clip, before, after = sys.argv[1:]
         failures = 0

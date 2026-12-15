@@ -174,10 +174,28 @@ checks the actual caption text and disables it during the cue. It checks
 the reported audio selection. Checking the decoded signal or listening
 to the track requires a separate test.
 
+## Decoded audio after switching
+
+After fetching the sample, run `bash scripts/check-linux.sh` from the
+workspace root. The Linux decoder suite uses the [E30 harness](../experiments/e30-audio/README.md)
+and its generated fixture. The selected track index can be correct while
+the old sound continues. The check reads decoded PCM from a temporary
+file descriptor and verifies 320 Hz and 640 Hz tones across a loop.
+
+The eight cases cover both directions, immediate and one-second switches,
+and audio alone or with unmounted video. Each case checks four 200 ms
+windows. Silence, a wrong tone, a missing window or a critical diagnostic
+fails the run. This is a local-file check. It does not measure a physical
+output or the precise length of a switch interruption.
+
 ## Repeated attachment lifecycle
 
 Run `"$bin/desktop-smoke" lifecycle "$clip" voice.wav` in one process.
-Set `GPUI_AV_CYCLES=100` for the longer Linux check. By default each of ten cycles opens a missing file, then video and standalone audio.
+Each cycle opens a missing file, then video and standalone audio.
+The default and routine pull request checks use ten cycles. For the
+extended release check, start the Desktop consumer workflow manually
+in GitHub Actions. It runs 250 cycles on each desktop platform. To run
+the same check locally, set `GPUI_AV_CYCLES=250` in the environment.
 The host rotates between closing during seek, closing immediately after
 play and dropping the last handle during seek. Retained handles must stay
 closed, failures must keep their error and every weak handle must expire.
