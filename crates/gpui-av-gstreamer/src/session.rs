@@ -440,10 +440,27 @@ impl Inner {
             }
             return false;
         };
-        if kind != TrackKind::Text {
+        if kind == TrackKind::Audio {
+            // playbin's current-audio switch can leave old samples queued
+            // or discard the new caps during its audio-only flush. On
+            // local files use one synchronized flush for all branches.
+            if self.pipeline.local
+                && !self.ended
+                && self.seeking.is_none()
+                && self.pending_seek.is_none()
+                && let Some(position) = self.pipeline.position()
+                && let Some(switch) = self.pipeline.prepare_audio_switch(index)
+            {
+                // FLUSH_STOP resets pending format events on the selector.
+                // Choose the new input afterwards so it resends its caps.
+                if self.flush_at(position) {
+                    switch.activate();
+                    return true;
+                }
+            }
             return self.pipeline.select_track(kind, index);
         }
-        if !self.pipeline.has_text_track(index) {
+        if kind != TrackKind::Text || !self.pipeline.has_text_track(index) {
             return false;
         }
         let changed = self.pipeline.text_track() != Some(index);
@@ -1228,6 +1245,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+
+    include!("session/pcm.rs");
 
     #[gpui::test]
     #[ignore = "needs GPUI_AV_TRACK_CLIP from experiments/e27-tracks/fixture.sh"]

@@ -176,6 +176,60 @@ impl Shared {
 /// One GStreamer object reference, released on drop.
 struct Object(*mut c_void);
 
+/// Block both inputs while old samples drain, letting flush events through.
+struct BlockedPad {
+    api: &'static Api,
+    pad: Object,
+    id: std::ffi::c_ulong,
+}
+
+impl BlockedPad {
+    fn new(api: &'static Api, pad: Object) -> Option<Self> {
+        // GST_PAD_PROBE_TYPE_BLOCK_DOWNSTREAM excludes flush events.
+        const BLOCK_DOWNSTREAM: c_uint = (1 << 1) | (1 << 4) | (1 << 5) | (1 << 6);
+        // SAFETY: the callback needs no session data and the pad stays alive.
+        let id = unsafe {
+            (api.gst.gst_pad_add_probe)(pad.0, BLOCK_DOWNSTREAM, hold_audio, ptr::null_mut(), None)
+        };
+        if id == 0 {
+            return None;
+        }
+        Some(Self { api, pad, id })
+    }
+}
+
+impl Drop for BlockedPad {
+    fn drop(&mut self) {
+        // SAFETY: this guard owns the probe and holds the pad alive.
+        unsafe { (self.api.gst.gst_pad_remove_probe)(self.pad.0, self.id) }
+    }
+}
+
+pub(crate) struct AudioSwitch {
+    selector: Object,
+    target: BlockedPad,
+    _previous: BlockedPad,
+}
+
+impl AudioSwitch {
+    pub fn activate(self) {
+        // SAFETY: both inputs belong to this selector and remain blocked
+        // until after the property change. The selector notifies playbin.
+        unsafe {
+            (self.target.api.gobject.g_object_set)(
+                self.selector.0,
+                c"active-pad".as_ptr(),
+                self.target.pad.0,
+                ptr::null::<c_void>(),
+            );
+        }
+    }
+}
+
+unsafe extern "C" fn hold_audio(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> c_int {
+    1 // GST_PAD_PROBE_OK keeps the blocking probe installed.
+}
+
 impl Drop for Object {
     fn drop(&mut self) {
         if let Ok(api) = ffi::api() {
@@ -315,6 +369,24 @@ impl Pipeline {
             }
             let playbin = (gst.gst_object_ref_sink)(playbin);
             let playbin_ref = Object(playbin);
+            // The E30 test process inherits a private PCM output fd.
+            #[cfg(all(test, target_os = "linux"))]
+            if let Ok(value) = std::env::var("GPUI_AV_PCM_FD") {
+                let fd = value.parse::<c_int>().unwrap();
+                assert!(fd >= 3);
+                let description = c_string(&format!(
+                    "audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=44100,channels=1 ! fdsink sync=true fd={fd}"
+                ))?;
+                let capture =
+                    (gst.gst_parse_bin_from_description)(description.as_ptr(), 1, ptr::null_mut());
+                assert!(!capture.is_null());
+                (gobject.g_object_set)(
+                    playbin,
+                    c"audio-sink".as_ptr(),
+                    capture,
+                    ptr::null::<c_void>(),
+                );
+            }
             let stats = std::env::var_os("GPUI_AV_GSTREAMER_STATS").is_some();
             if stats {
                 diagnostics::watch_decoders(api, playbin);
@@ -808,6 +880,54 @@ impl Pipeline {
             (gst.gst_mini_object_unref)(sample);
             cue
         }
+    }
+
+    fn audio_pad(&self, index: usize) -> Option<Object> {
+        let index = c_int::try_from(index).ok()?;
+        let mut raw: *mut c_void = ptr::null_mut();
+        // SAFETY: playbin's get-audio-pad returns a full reference or null.
+        unsafe {
+            (self.api.gobject.g_signal_emit_by_name)(
+                self.playbin,
+                c"get-audio-pad".as_ptr(),
+                index,
+                &mut raw,
+            );
+        }
+        if raw.is_null() {
+            None
+        } else {
+            Some(Object(raw))
+        }
+    }
+
+    pub fn prepare_audio_switch(&self, index: usize) -> Option<AudioSwitch> {
+        let current = self.audio_track()?;
+        if current == index {
+            return None;
+        }
+        let previous = self.audio_pad(current)?;
+        let target = self.audio_pad(index)?;
+        let parent = |pad: &Object| {
+            // SAFETY: the pad is live and the returned parent is referenced.
+            let raw = unsafe { (self.api.gst.gst_pad_get_parent_element)(pad.0) };
+            if raw.is_null() {
+                None
+            } else {
+                Some(Object(raw))
+            }
+        };
+        let selector = parent(&target)?;
+        // SAFETY: selector owns a live GObject reference.
+        let name = unsafe { ffi::string((self.api.gobject.g_type_name_from_instance)(selector.0)) };
+        if name.as_deref() != Some("GstInputSelector") || parent(&previous)?.0 != selector.0 {
+            return None;
+        }
+        Some(AudioSwitch {
+            selector,
+            target: BlockedPad::new(self.api, target)?,
+            _previous: BlockedPad::new(self.api, previous)?,
+        })
     }
 
     pub fn has_text_track(&self, index: usize) -> bool {

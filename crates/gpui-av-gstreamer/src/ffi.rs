@@ -317,7 +317,8 @@ library!(Gst {
     gst_message_parse_qos_stats: unsafe extern "C" fn(*mut GstMessage, *mut c_int, *mut u64, *mut u64),
     gst_message_get_structure: unsafe extern "C" fn(*mut GstMessage) -> *const c_void,
     gst_tag_list_get_string: unsafe extern "C" fn(*const c_void, *const c_char, *mut *mut c_char) -> gboolean,
-    #[cfg(any(target_os = "linux", feature = "short-queue"))]
+    gst_pad_add_probe: unsafe extern "C" fn(*mut c_void, c_uint, unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int, *mut c_void, Option<GDestroyNotify>) -> std::ffi::c_ulong,
+    gst_pad_remove_probe: unsafe extern "C" fn(*mut c_void, std::ffi::c_ulong),
     gst_pad_get_parent_element: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     gst_pad_get_current_caps: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     #[cfg(all(test, any(target_os = "linux", feature = "planar", feature = "short-queue")))]
