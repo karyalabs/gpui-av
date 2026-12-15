@@ -4,6 +4,16 @@
 of record. Update the checklist in the same PR as the work it describes.
 gpui-av is a Karya Labs community library for GPUI.
 
+## Verification scope
+
+Use [routine verification](desktop-release.md#routine-verification) for
+each change. Target under three minutes locally on a warm cache. Select
+tests by changed files and combine their coverage for a pull request.
+Keep the ten-cycle lifecycle check for affected playback paths. Run the
+250-cycle desktop matrix by hand. The [60-minute soak](desktop-release.md#optional-sustained-playback)
+is opt-in for endurance investigations. Preserve the tested revision,
+duration and limits of earlier evidence when relying on it.
+
 ## Release checklist
 
 A GPUI application should be able to play a video or a voice note with
@@ -731,8 +741,8 @@ lab/                          gpui-av-lab (L0), with its test-pattern backend
   needs our own `IMFByteStream`. Not reported yet: dropped frames,
   colour, rotation. Zero-copy (a D3D11 texture shared with GPUI's
   renderer) is the later step, as E5 is for Linux. Its tests run on a
-  Windows runner in GitHub Actions when this crate or `gpui-av-remux`
-  changes, or by hand (`.github/workflows/windows.yml`), never as part of
+  Windows runner in GitHub Actions for changes to the backend,
+  shared dependencies or fixtures, or by hand (`.github/workflows/windows.yml`), never as part of
   `ci` and never blocking a merge. While the repository was private these
   runs used up the plan's included minutes (2026-11-16); it is public now,
   so hosted runners cost none.
@@ -1189,12 +1199,11 @@ adjust them, in this file.
    and accepted for the POC: GPUI content cannot draw over the video.
 10. **One app.** The lab's player view is one piece of code with no
     platform `cfg` in it; only backend selection differs per target.
-11. **CI.** The workspace builds and its tests pass on macOS and for
-    `wasm32-unknown-unknown`, against a pinned gpui-pre snapshot. While
-    the crate is early (Arya, 2026-11-13), CI only checks formatting and
-    that the workspace compiles on Linux; the macOS tests and the web
-    build are run locally before a merge. Heavier CI comes back once
-    there is more to protect.
+11. **CI.** Keep the required `ci` check on every pull request. Run
+    formatting and affected Rust tests for code changes, with a Linux
+    workspace check for core or workspace-wide changes. Desktop consumer
+    selects native and packaged checks by OS and scenario. Verify browser
+    behavior separately on the pinned GPUI snapshot.
 
 The POC is done (2026-11-13): E1 and E3 are marked done, L0 is marked
 done for tier A, and the next milestone is Linux (E2). Gaps carried

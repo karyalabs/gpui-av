@@ -3,6 +3,69 @@
 0.1.0 is in preparation. The version in Cargo.toml identifies the candidate.
 Publication stays disabled. Do not use a crates.io version until release.
 
+## Routine verification
+
+From the repository root, use Python 3 and a current local `origin/main`.
+The target is **under three minutes** with cached dependencies, builds and
+sample media. Cold builds and downloads can take longer. Keep the cache
+between edits. Use the prerequisites below for packaged playback.
+
+```sh
+python3 scripts/verify.py --plan
+python3 scripts/verify.py
+```
+
+The default compares the working tree with the merge base of HEAD and
+`origin/main`. It includes committed branch work, staged edits, unstaged
+edits and untracked files outside Git's ignore rules. After checking the
+branch once, use `python3 scripts/verify.py --base HEAD` for just the next
+uncommitted edit. Use `--units` to skip packaged playback during iteration.
+On a prepared Mac, `CARGO_NET_OFFLINE=true GPUI_AV_CHECK_HEAP=1 python3 scripts/verify.py`
+adds native heap inspection when lifecycle checks are selected.
+
+The [selector](../scripts/verify.py) combines the affected checks across
+files. Local runs use the host platform. Review the printed plan for
+other systems and the Linux decoder and private PulseAudio checks in CI.
+
+| Changed area | Routine checks |
+| --- | --- |
+| Documentation and recorded measurements | Selector tests only |
+| Lab, web or controls | Affected host Rust tests, no desktop playback |
+| AVFoundation or Media Foundation | Native tests and packaged playback on the affected OS |
+| AVFoundation track selection or HTTP loading | Track fixture or loopback requests respectively |
+| GStreamer | Linux transport, decoder and output, plus Windows fallback audio and lifecycle for shared code |
+| Remuxer | Remux and web host tests, macOS and Windows consumers |
+| Core player, platform facade or workspace pins | All desktop consumers and applicable native tests |
+| Network, track or Linux fixture scripts | Corresponding scenarios only |
+
+The required `ci` job runs the selector tests even on docs changes.
+Pull requests use the full branch diff. Desktop consumer calls the
+native workflows when selected. Changes to those workflows exercise
+their own native tests. Start Windows manually for the windowed benchmarks.
+The manual Desktop consumer run covers all three platforms and 250 lifecycle
+cycles. Neither manual workflow starts an hour of playback.
+
+## Optional sustained playback
+
+Reuse the [recorded hour](#macos-device-run-2026-12-15) for unrelated
+changes. For a timing or rendering change, start with a visible 60-second
+sample. Extend to 5–10 minutes to investigate a trend. Reserve an hour for
+an explicit endurance investigation, such as slow resource growth or
+cumulative drift. Keep the lab uncovered and record the actual duration.
+A short run cannot establish hour-long stability.
+
+```sh
+# Generate once if needed, in a fresh fixture directory.
+bash scripts/make-clips.sh clips
+clip=clips/h264-1920x1080-60fps.mp4
+cargo run --release --locked -p gpui-av-lab -- --soak 60 "$clip"
+```
+
+To opt into **60 minutes**, explicitly replace `--soak 60` with
+`--soak 3600`. The lab loops muted. Repeat physical listening and visible
+sync checks when investigating presentation or sound changes. Record only
+observations confirmed by the person watching and listening.
+
 ## Build a consumer from the packages
 
 Run from a fresh checkout with Rust 1.100.1 and the platform prerequisites
@@ -55,7 +118,7 @@ This independently implemented host uses the platform event loop in
 place of the application test executor.
 
 The [desktop workflow](../.github/workflows/desktop.yml) runs these
-checks separately for each OS. A passing muted check cannot verify
+checks on each selected OS. A passing muted check cannot verify
 speakers, lip sync or the visible picture. On a machine with sound and
 a display, run `"$bin/play" "$clip"` and `"$bin/listen" voice.wav`.
 Check first picture, sound, pause and resume, end and dismissal.
@@ -192,7 +255,7 @@ output or the precise length of a switch interruption.
 
 Run `"$bin/desktop-smoke" lifecycle "$clip" voice.wav` in one process.
 Each cycle opens a missing file, then video and standalone audio.
-The default and routine pull request checks use ten cycles. For the
+When selected, routine checks use ten cycles. For the
 extended release check, start the Desktop consumer workflow manually
 in GitHub Actions. It runs 250 cycles on each desktop platform. To run
 the same check locally, set `GPUI_AV_CYCLES=250` in the environment.
