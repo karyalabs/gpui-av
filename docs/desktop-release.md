@@ -494,3 +494,89 @@ After sign-out neither media file was open and the heap contained no
 AVPlayer or AVPlayerItem. Failure injection and the HTTP 404 test were
 separate. The authenticated endpoint was a mock. No seeded Mattermost
 server, live session revocation, upload or real post was exercised.
+
+### macOS device run, 2026-12-15
+
+Tested `dc302a927a10d2c1d862d84dae0b385d421cfe2c` on an Apple M4 Max
+MacBook Pro with 48 GiB running macOS 27.3 (26C62). All eight packages
+built with Rust 1.100.1 and stock GPUI 0.3.16. The packaged host reported
+AVFoundation for MP4 and standalone PCM WAV. Both passed pause, seek,
+resume, loop, end, close and release. With `GPUI_AV_CYCLES=250` and
+`GPUI_AV_CHECK_HEAP=1`, all 750 entities expired. The shutdown heap
+check found no AVPlayer or AVPlayerItem after two seconds.
+
+**Physical observations.** The tester watched the built-in Liquid Retina
+XDR display and listened to quiet playback. The selected output checked
+during the restarted sequence was AirPods Pro over Bluetooth at 48 kHz.
+The tester confirmed all seven pairs looked and sounded aligned
+in each of the four visible runs, including after the pauses following
+cue three. They confirmed dialogue matched the actors' lips and that
+the final eight-second windowless WAV was audible and stopped cleanly.
+The first attempt was muted at the system level. During a later
+attempt the player opened outside the visible desktop. Neither attempt
+counts as a completed observation.
+
+The [cue recipe](#picture-and-sound-cues) produced the same MP4 hash as
+E67. For listening, FFmpeg copied the video and re-encoded the AAC with
+`volume=0.22`. The [captured onsets](../experiments/e68-macos-playback/cues.csv)
+use the same ScreenCaptureKit thresholds as the previous day. Captured
+picture followed the audio blocks by 181–193 ms continuously and
+173–200 ms with pause before the hour. After the hour, the rebuilt
+consumer repeated both tests on the same Bluetooth route. Picture
+followed by 172–195 ms continuously and 177–194 ms with pause.
+These timestamps do not establish when sound reaches a Bluetooth
+listener. The human observations are qualitative.
+
+The speech check played about 29 seconds starting at 03:43 of
+[Tears of Steel](https://mango.blender.org/about/) © Blender Foundation,
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), from the
+[720p source](https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov)
+listed in `scripts/fetch-real-clips.sh`. The local copy retained the
+credit scroll, copied the H.264 video and normalized and transcoded
+audio to quiet 48 kHz AAC. The standalone listening clip used eight
+seconds of this dialogue converted to 44.1 kHz mono PCM. The transport
+tests used the Big Buck Bunny files described above. No media ships
+with the package.
+
+**Sustained rendering before the counter correction.** [E68](../experiments/e68-macos-playback/README.md)
+records a separate muted 3,615 s run in a nonfocused GPUI window on
+a temporary 60 Hz virtual display. A single 1080p60 H.264/AAC timeline
+played without seeks. Mean CPU was 33.87% of one core, peak physical
+footprint 318.19 MiB, and all 722 process samples had eight descriptors.
+No 250 ms presentation stall was detected. Maximum frame-to-player
+clock drift was 19.40 ms. The backend presented 212,797 frames and
+skipped 4,081 (1.88%). The hour establishes sustained rendering under
+these conditions. It cannot establish uninterrupted physical viewing,
+audible continuity for an hour or a sub-1% skip rate.
+
+**Counter correction and retest.** At the original revision the sample
+cursor started 33.33 ms ahead of the player timestamp in the H.264
+fixture. The first two lost frames went uncounted. The correction in
+`f4555f149c97da8b06768df7cdd852d91a3c6d73` uses the track's mapping
+between player and media time. In two isolated 60 s traces the old
+counter saw 3/5 and 42/44 skips. The revised counter agreed with the
+returned pixel buffer timestamps for 55/55 and 136/136 skips in two
+new runs. The workloads differed, so compare each count to the trace
+from its own run. The change does not alter frame scheduling.
+
+Both packaged transport checks passed after the rebuild. One
+windowless lifecycle run then failed at startup with AVFoundation
+`-11800` and Core Audio `!dev` (560227702). The system audio log
+recorded an I/O start failure and two default output changes within
+half a second. The windowless path does not execute the frame counter.
+The timing suggests a route transition, but causality and recovery
+remain unverified. No device setting was changed to reproduce it.
+
+A fresh 250-cycle retry with heap inspection passed on the corrected
+build. All 750 entities expired and no native players or items remained
+after shutdown. Both the initial successful run and this retry used the
+same packaged lifecycle command.
+
+In the [matched short runs](../experiments/e68-macos-playback/README.md#matched-short-runs),
+the corrected builds reported 0.31% and 0.37% skipped, 18.75 and
+23.84 ms maximum drift, and seeks below 200 ms. Both corrected and
+original builds exceeded the 300 ms startup target in this comparison.
+The corrected runs used more CPU here. One original run reached
+100 ms drift. Keep sustained frame delivery, startup variation, CPU
+cost and concurrent playback open. The hour predates the statistics
+fix and was not repeated.

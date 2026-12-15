@@ -1,0 +1,5 @@
+run,played_seconds,frames_presented,frames_dropped,dropped_percent,max_drift_ms,video_fps,window_fps,cpu_percent,memory_mb,startup_ms,seek_ms
+old1,59.5,3537,14,0.39,18.65,59.44,60.03,27.09,125.0,321.4,189.88
+new1,59.51,3540,11,0.31,18.75,59.49,60.01,35.26,125.1,335.91,198.17
+new2,59.5,3539,13,0.37,23.84,59.48,60.11,32.92,124.6,321.89,199.81
+old2,59.51,3425,29,0.84,100.0,57.56,59.78,32.5,130.9,329.55,195.99

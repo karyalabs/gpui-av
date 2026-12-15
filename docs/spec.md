@@ -122,8 +122,26 @@ verified 32/32 decoded audio windows in eight switch cases with no
 critical diagnostics. [Matty’s preview branch](https://github.com/karyalabs/matty/commit/d67793ac7adb6c3e4f54cf10622e035b7cd1a282)
 now pins the merged backend. Its seeded-server run above used the earlier pin.
 
-Still open for gates 3 and 5 are physical sound and lip sync, native
-Windows audio, sustained rendering and the remaining
+The [2026-12-15 Mac run](desktop-release.md#macos-device-run-2026-12-15)
+at `dc302a9` confirmed audible standalone playback, clean stop, matched
+flash/beep cues before and after resume and visible speech sync by eye
+and ear. The 250-cycle heap check found zero native players or items
+after 750 GPUI entities expired. In [E68](../experiments/e68-macos-playback/README.md)
+a muted AVFoundation surface played for 3,615 seconds on a 60 Hz virtual
+display. Peak footprint was 318.19 MiB and all 722 samples had eight
+file descriptors. No 250 ms stall was observed. Frame-to-clock drift
+peaked at 19.40 ms. Before the counter fix, the 60 s tier A bench
+reported 0.98% skipped and the longer run reported 1.88%. Both
+figures may undercount. AVFoundation's sample
+cursor uses media time. Convert the player timestamps through the
+track's edit list before counting skipped samples. A post-fix lifecycle
+run failed during a Bluetooth output change. The 250-cycle retry
+passed. Route changes still need a controlled test. The corrected
+short runs met frame and drift targets, with startup above 300 ms.
+See E68 for the comparison and open performance questions.
+
+Gates 3 and 5 remain open for sustained frame delivery, native Windows
+audio, physical checks on the other desktops and remaining
 [device checks](desktop-release.md#device-checks). [The local mixed-rate fix](https://github.com/karyalabs/gpui-av/pull/89)
 landed in `b6a5517`. Linux CI now [checks decoded tones](desktop-release.md#decoded-audio-after-switching).
 Keep audible continuity, concurrent seek and network switching open.
